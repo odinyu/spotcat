@@ -36,6 +36,8 @@ final class LauncherController: NSObject {
     private let footerDivider = HairlineView()
     private let footerBar = LauncherFooterBar()
     private var footerFlashWork: DispatchWorkItem?
+    /// 通过全局快捷键直接进入的扩展，按 Esc 直接关闭窗口而不是退回空搜索框
+    private var extensionOpenedDirectly = false
 
     private let index = AppIndex()
     private let extensions = ExtensionManager.shared
@@ -58,6 +60,8 @@ final class LauncherController: NSObject {
     private var chatView: ChatView?
     /// 右下角 Raycast 风格动作面板浮层（⌘K）
     private var actionPanel: ActionPanelOverlay?
+    /// 缓存内置剪贴板宿主，避免每次呼出重建 WKWebView 与 WebContent 进程
+    private var cachedClipboardHost: ExtensionHostView?
     private var lastHiddenAt: Date?
     private let iconCache = NSCache<NSString, NSImage>()
     /// 区分代码设置 frame 和用户拖动，只保存后者
@@ -98,6 +102,9 @@ final class LauncherController: NSObject {
         }
         QuickLookPreviewer.shared.onClose = { [weak self] in
             self?.panel.makeKeyAndOrderFront(nil)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.prewarmClipboardIfNeeded()
         }
     }
 
@@ -184,19 +191,26 @@ final class LauncherController: NSObject {
         if panel.isVisible, panel.isKeyWindow, isShowingTarget { return hide() }
         guard let item = item(forID: targetID) else { return NSSound.beep() }
 
-        if !(panel.isVisible && panel.isKeyWindow) { show() }
         if chatView != nil { closeChat() }
         if activeHost != nil { exitExtension() }
         searchField.stringValue = ""
+        if case .feature(let feature, let trigger) = item {
+            extensionOpenedDirectly = true
+            UsageStore.recordLaunch(id: item.id)
+            enterExtension(feature, trigger: trigger)
+            if !(panel.isVisible && panel.isKeyWindow) { show(preserveActiveExtension: true) }
+            return
+        }
         search()
+        if !(panel.isVisible && panel.isKeyWindow) { show() }
         activate(item)
     }
 
-    func show() {
+    func show(preserveActiveExtension: Bool = false) {
         index.refreshIfNeeded()
         extensions.reloadIfNeeded()
         // 停留在扩展里太久再呼出就回到搜索；聊天不自动关闭，避免丢失对话
-        if chatView == nil, activeHost != nil, let hiddenAt = lastHiddenAt,
+        if !preserveActiveExtension, chatView == nil, activeHost != nil, let hiddenAt = lastHiddenAt,
            Date().timeIntervalSince(hiddenAt) > Layout.extensionKeepAlive {
             exitExtension()
         }
@@ -239,6 +253,11 @@ final class LauncherController: NSObject {
 
     /// 语言切换：重新加载扩展（名称、关键词随语言变化）并刷新界面文案
     func localeDidChange() {
+        if let cached = cachedClipboardHost {
+            if activeHost === cached { exitExtension() }
+            cached.teardown()
+            cachedClipboardHost = nil
+        }
         extensions.reload()
         index.invalidate()
         iconCache.removeAllObjects()
@@ -248,6 +267,12 @@ final class LauncherController: NSObject {
 
     /// 扩展启用状态变化后刷新搜索结果
     func refreshResults() {
+        if !extensions.enabledFeatures.contains(where: { $0.extensionID == ClipboardHistory.extensionID }),
+           let cached = cachedClipboardHost {
+            if activeHost === cached { exitExtension() }
+            cached.teardown()
+            cachedClipboardHost = nil
+        }
         search()
     }
 
@@ -281,7 +306,6 @@ final class LauncherController: NSObject {
         effect.addSubview(rim)
 
         let settings = SettingsStore.shared
-
         settings.$keepOpen
             .sink { [weak self] pinned in
                 self?.isPinned = pinned
@@ -447,7 +471,9 @@ final class LauncherController: NSObject {
             if let chat = self.chatView {
                 chat.handleEscape { [weak self] in self?.closeChat() }
             } else {
+                let closeAfterExit = self.extensionOpenedDirectly
                 self.exitExtension()
+                if closeAfterExit { self.hide() }
             }
             return true
         }
@@ -820,6 +846,16 @@ final class LauncherController: NSObject {
         }
     }
 
+    private func prewarmClipboardIfNeeded() {
+        guard cachedClipboardHost == nil,
+              let feature = extensions.enabledFeatures.first(where: { $0.extensionID == ClipboardHistory.extensionID }),
+              DetachedExtensionWindow.window(forFeature: feature.id) == nil,
+              let ext = extensions.owner(of: feature),
+              ext.source == .builtin else { return }
+        let host = ExtensionHostView(ext: ext, feature: feature, trigger: .keyword, payload: "")
+        cachedClipboardHost = host
+    }
+
     /// payload 默认取搜索框内容（匹配进入时去掉首尾空白）
     private func enterExtension(_ feature: ExtensionFeatureRef, trigger: EnterTrigger, payload: String? = nil) {
         guard activeHost == nil, let ext = extensions.owner(of: feature) else { return }
@@ -831,10 +867,19 @@ final class LauncherController: NSObject {
         }
         dismissActionPanel()
         QuickLookPreviewer.shared.close()
+        lastHiddenAt = nil
         let raw = searchField.stringValue
         let payload = payload ?? (trigger == .match ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : raw)
 
-        let host = ExtensionHostView(ext: ext, feature: feature, trigger: trigger, payload: payload)
+        let isClipboard = ext.source == .builtin && ext.id == ClipboardHistory.extensionID
+        let host: ExtensionHostView
+        if isClipboard, let cached = cachedClipboardHost {
+            host = cached
+            host.notifyReenter()
+        } else {
+            host = ExtensionHostView(ext: ext, feature: feature, trigger: trigger, payload: payload)
+            if isClipboard { cachedClipboardHost = host }
+        }
         host.onExit = { [weak self] in self?.exitExtension() }
         host.onHide = { [weak self] in self?.hide() }
         host.onOpenChat = { [weak self] request in self?.openChat(request) }
@@ -858,7 +903,10 @@ final class LauncherController: NSObject {
 
     private func exitExtension() {
         guard let host = activeHost else { return }
-        host.teardown()
+        extensionOpenedDirectly = false
+        if !(host.isReusableClipboard && host === cachedClipboardHost) {
+            host.teardown()
+        }
         host.removeFromSuperview()
         activeHost = nil
         setSearchChromeHidden(false)
@@ -871,6 +919,8 @@ final class LauncherController: NSObject {
     /// 把当前扩展搬到独立窗口，启动器回到搜索并隐藏
     private func detachExtension() {
         guard let host = activeHost, chatView == nil else { return }
+        extensionOpenedDirectly = false
+        if host === cachedClipboardHost { cachedClipboardHost = nil }
         let frame = panel.frame
         host.removeFromSuperview()
         activeHost = nil
@@ -1122,7 +1172,10 @@ final class LauncherController: NSObject {
     private func openTranslate(text: String) {
         guard let feature = translateFeature() else { return NSSound.beep() }
         if let host = activeHost {
-            host.teardown()
+            extensionOpenedDirectly = false
+            if !(host.isReusableClipboard && host === cachedClipboardHost) {
+                host.teardown()
+            }
             host.removeFromSuperview()
             activeHost = nil
         }

@@ -1,5 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
+import ImageIO
+import UniformTypeIdentifiers
 
 /// 剪贴板历史：在后台记录复制过的文本、图片和文件，供随 App 内置的「剪贴板」扩展页面使用
 /// （spotcat.clipboard.*，需要 "clipboard" 权限）。只在该扩展启用时运行。
@@ -39,12 +41,15 @@ final class ClipboardHistory {
         "com.agilebits.onepassword", "de.petermaurer.TransientPasteboardType",
     ]
 
+    private static let thumbnailQueue = DispatchQueue(label: "spotcat.clipboard.thumbnails", qos: .userInitiated, attributes: .concurrent)
+
     private(set) var entries: [Entry] = []
     private var timer: Timer?
     private let pasteboard: NSPasteboard
     private var lastChangeCount: Int
     private var saveScheduled = false
     private let thumbnails = NSCache<NSString, NSString>()
+    private var textLengths: [String: Int] = [:]
 
     private let directory: URL
     private var imagesDirectory: URL { directory.appendingPathComponent("images", isDirectory: true) }
@@ -197,15 +202,27 @@ final class ClipboardHistory {
 
     func remove(id: String) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        textLengths.removeValue(forKey: id)
         removeFiles(of: entries.remove(at: index))
         changed()
     }
 
     /// 清空未置顶的条目
     func clear() {
-        entries.filter { !$0.pinned }.forEach(removeFiles)
+        entries.filter { !$0.pinned }.forEach {
+            textLengths.removeValue(forKey: $0.id)
+            removeFiles(of: $0)
+        }
         entries.removeAll { !$0.pinned }
         changed()
+    }
+
+    /// 缓存文本字数，避免每次列表序列化都 O(N) 遍历超长文本
+    func textLength(for entry: Entry) -> Int {
+        if let cached = textLengths[entry.id] { return cached }
+        let count = entry.text?.count ?? 0
+        textLengths[entry.id] = count
+        return count
     }
 
     private func removeFiles(of entry: Entry) {
@@ -218,11 +235,64 @@ final class ClipboardHistory {
         entry.image.map { imagesDirectory.appendingPathComponent($0) }
     }
 
-    /// 列表和预览用的缩略图（data URL），按需生成并缓存
+    private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff", "bmp", "svg"]
+
+    /// 复制的是图片文件时也要能出缩略图。截图工具往往放进剪贴板的是文件路径，不是位图
+    private static func imageFile(in entry: Entry) -> URL? {
+        entry.files?.lazy.compactMap { path -> URL? in
+            let url = URL(fileURLWithPath: path)
+            return imageExtensions.contains(url.pathExtension.lowercased()) ? url : nil
+        }.first
+    }
+
+    /// 列表和预览用的缩略图（data URL），按需通过 ImageIO 下采样生成并缓存
     func thumbnail(for entry: Entry, maxSize: CGFloat = 480) -> String? {
         let cacheKey = "\(entry.id):\(Int(maxSize))" as NSString
         if let cached = thumbnails.object(forKey: cacheKey) { return cached as String }
-        guard let url = imageURL(entry), let image = NSImage(contentsOf: url),
+        let url = imageURL(entry) ?? Self.imageFile(in: entry)
+        guard let url, let dataURL = Self.makeThumbnailDataURL(at: url, maxSize: maxSize) else { return nil }
+        thumbnails.setObject(dataURL as NSString, forKey: cacheKey, cost: dataURL.utf8.count)
+        return dataURL
+    }
+
+    /// 异步生成缩略图：命中内存缓存立即回调（0ms），未命中时在后台线程通过 ImageIO 下采样
+    func thumbnailAsync(for entry: Entry, maxSize: CGFloat = 480, completion: @escaping (String?) -> Void) {
+        let cacheKey = "\(entry.id):\(Int(maxSize))" as NSString
+        if let cached = thumbnails.object(forKey: cacheKey) {
+            completion(cached as String)
+            return
+        }
+        guard let url = imageURL(entry) ?? Self.imageFile(in: entry) else {
+            completion(nil)
+            return
+        }
+        let cache = thumbnails
+        Self.thumbnailQueue.async {
+            let dataURL = Self.makeThumbnailDataURL(at: url, maxSize: maxSize)
+            if let dataURL {
+                cache.setObject(dataURL as NSString, forKey: cacheKey, cost: dataURL.utf8.count)
+            }
+            DispatchQueue.main.async {
+                completion(dataURL)
+            }
+        }
+    }
+
+    private static func makeThumbnailDataURL(at url: URL, maxSize: CGFloat) -> String? {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(32, Int(maxSize)),
+                kCGImageSourceShouldCacheImmediately: true,
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+               let encoded = encodeThumbnail(cgImage: cg) {
+                return encoded
+            }
+        }
+        // SVG 等 ImageIO 不直接出缩略图的格式走 NSImage 兜底
+        guard let image = NSImage(contentsOf: url),
               let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let scale = min(1, maxSize / CGFloat(max(cg.width, cg.height)))
         let size = NSSize(width: max(1, CGFloat(cg.width) * scale), height: max(1, CGFloat(cg.height) * scale))
@@ -235,9 +305,25 @@ final class ClipboardHistory {
         image.draw(in: NSRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
         guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
-        let dataURL = "data:image/png;base64," + png.base64EncodedString()
-        thumbnails.setObject(dataURL as NSString, forKey: cacheKey, cost: dataURL.utf8.count)
-        return dataURL
+        return "data:image/png;base64," + png.base64EncodedString()
+    }
+
+    private static func encodeThumbnail(cgImage: CGImage) -> String? {
+        let data = NSMutableData()
+        if let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.84] as CFDictionary)
+            if CGImageDestinationFinalize(dest) {
+                return "data:image/jpeg;base64," + (data as Data).base64EncodedString()
+            }
+        }
+        let pngData = NSMutableData()
+        if let dest = CGImageDestinationCreateWithData(pngData, UTType.png.identifier as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, cgImage, nil)
+            if CGImageDestinationFinalize(dest) {
+                return "data:image/png;base64," + (pngData as Data).base64EncodedString()
+            }
+        }
+        return nil
     }
 
     // MARK: - 保存

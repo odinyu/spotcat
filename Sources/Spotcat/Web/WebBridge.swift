@@ -5,6 +5,8 @@ import WebKit
 final class WebBridge: NSObject {
     typealias Reply = (Any?, String?) -> Void
 
+    private static let sharedProcessPool = WKProcessPool()
+
     let webView: WKWebView
     /// 处理页面调用，返回 false 表示未知方法。reply 必须在主线程调用
     var handler: ((String, [String: Any], @escaping Reply) -> Bool)?
@@ -15,6 +17,7 @@ final class WebBridge: NSObject {
     /// context 会以 JSON 注入页面：enter（进入参数）、i18n（locale + messages）
     init(context: [String: Any]) {
         let config = WKWebViewConfiguration()
+        config.processPool = Self.sharedProcessPool
         let contentController = config.userContentController
         contentController.addUserScript(WKUserScript(
             source: SpotcatRuntime.script(context: context),

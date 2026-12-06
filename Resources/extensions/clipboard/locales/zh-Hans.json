@@ -45,5 +45,15 @@
   "send": "发送",
   "sendHint": "粘贴到原应用（不自动按回车发送）",
   "copyHint": "仅复制，保持剪贴板窗口打开",
-  "cardActions": "卡片操作"
+  "cardActions": "卡片操作",
+  "info": "信息",
+  "metaSource": "来源应用",
+  "metaType": "内容类型",
+  "metaChars": "字符数",
+  "metaSize": "图片尺寸",
+  "metaFiles": "文件数量",
+  "metaTime": "复制时间",
+  "handoffTranslate": "翻译",
+  "handoffAI": "问 AI",
+  "handoffNote": "存为笔记"
 }

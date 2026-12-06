@@ -19,6 +19,7 @@ final class FeatureShortcuts: ObservableObject {
     private static let defaultHotKeys: [String: Shortcut] = {
         let modifiers = NSEvent.ModifierFlags.control.union(.option).rawValue
         return [
+            "ext:clipboard/history": Shortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: modifiers, key: "V"),
             "window:leftHalf": Shortcut(keyCode: UInt32(kVK_LeftArrow), modifiers: modifiers, key: "←"),
             "window:rightHalf": Shortcut(keyCode: UInt32(kVK_RightArrow), modifiers: modifiers, key: "→"),
             "window:maximize": Shortcut(keyCode: UInt32(kVK_Return), modifiers: modifiers, key: "↩"),

@@ -115,31 +115,42 @@ final class ExtensionAPI {
     // MARK: - 剪贴板历史
 
     /// clipboard.paste 需要隐藏面板，由宿主（ExtensionHostView）处理；这里只负责数据
-    private func clipboard(_ method: String, _ args: [String: Any], reply: Reply) {
+    private func clipboard(_ method: String, _ args: [String: Any], reply: @escaping Reply) {
         guard isGranted(.clipboard) else { return reply(nil, L10n.t("error.permission", "clipboard")) }
         let history = ClipboardHistory.shared
         let id = args["id"] as? String ?? ""
         switch method {
         case "clipboard.list":
-            let query = (args["query"] as? String ?? "").lowercased().trimmingCharacters(in: .whitespaces)
+            let query = args["query"] as? String ?? ""
+            let trimmed = query.trimmingCharacters(in: .whitespaces)
             let limit = (args["limit"] as? NSNumber)?.intValue ?? 200
             let matched = history.entries.filter { entry in
-                guard !query.isEmpty else { return true }
-                let haystack = [entry.text, entry.files?.joined(separator: "\n"), entry.app].compactMap { $0 }.joined(separator: "\n")
-                return haystack.lowercased().contains(query)
+                guard !trimmed.isEmpty else { return true }
+                return entry.text?.localizedCaseInsensitiveContains(trimmed) == true
+                    || entry.app?.localizedCaseInsensitiveContains(trimmed) == true
+                    || entry.files?.contains(where: { $0.localizedCaseInsensitiveContains(trimmed) }) == true
             }
             // 置顶的在前，其余按时间
             let sorted = matched.filter(\.pinned) + matched.filter { !$0.pinned }
-            reply(sorted.prefix(max(0, limit)).map(Self.describe), nil)
+            reply(sorted.prefix(max(0, limit)).map { Self.describe($0, history: history) }, nil)
         case "clipboard.get":
             guard let entry = history.entry(id: id) else { return reply(nil, "No clipboard item \(id)") }
-            var item = Self.describe(entry)
+            var item = Self.describe(entry, history: history)
             item["text"] = entry.text
-            item["image"] = history.thumbnail(for: entry, maxSize: 1440)
-            reply(item, nil)
+            if entry.kind == .image {
+                history.thumbnailAsync(for: entry, maxSize: 1440) { dataURL in
+                    item["image"] = dataURL
+                    reply(item, nil)
+                }
+            } else {
+                reply(item, nil)
+            }
         case "clipboard.thumbnail":
             let size = min(1024, max(32, (args["maxSize"] as? NSNumber)?.doubleValue ?? 96))
-            reply(history.entry(id: id).flatMap { history.thumbnail(for: $0, maxSize: CGFloat(size)) }, nil)
+            guard let entry = history.entry(id: id) else { return reply(nil, nil) }
+            history.thumbnailAsync(for: entry, maxSize: CGFloat(size)) { dataURL in
+                reply(dataURL, nil)
+            }
         case "clipboard.copy":
             reply(history.copy(id: id), nil)
         case "clipboard.pin":
@@ -167,7 +178,7 @@ final class ExtensionAPI {
     }
 
     /// 列表用的摘要：文本只给前 300 字，图片不带数据（另取缩略图）
-    private static func describe(_ entry: ClipboardHistory.Entry) -> [String: Any] {
+    private static func describe(_ entry: ClipboardHistory.Entry, history: ClipboardHistory) -> [String: Any] {
         var item: [String: Any] = [
             "id": entry.id,
             "type": entry.kind.rawValue,
@@ -176,7 +187,7 @@ final class ExtensionAPI {
         ]
         if let text = entry.text {
             item["preview"] = String(text.prefix(300))
-            item["length"] = text.count
+            item["length"] = history.textLength(for: entry)
         }
         if let files = entry.files { item["files"] = files }
         if let width = entry.imageWidth, let height = entry.imageHeight { item["size"] = [width, height] }

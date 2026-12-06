@@ -45,5 +45,15 @@
   "send": "Send",
   "sendHint": "Paste into the previous app (does not press Return)",
   "copyHint": "Copy only and keep Clipboard open",
-  "cardActions": "Card actions"
+  "cardActions": "Card actions",
+  "info": "Information",
+  "metaSource": "Application",
+  "metaType": "Content Type",
+  "metaChars": "Characters",
+  "metaSize": "Dimensions",
+  "metaFiles": "Files",
+  "metaTime": "Copied",
+  "handoffTranslate": "Translate",
+  "handoffAI": "Ask AI",
+  "handoffNote": "Save to Note"
 }

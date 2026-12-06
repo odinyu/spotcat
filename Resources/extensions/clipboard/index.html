@@ -6,12 +6,15 @@
 <title>Clipboard</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body data-view="cards">
+<body data-view="list">
   <header class="topbar">
-    <div class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" type="search" data-i18n-placeholder="search" spellcheck="false" autofocus></div>
+    <div class="search-wrap">
+      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" type="search" data-i18n-placeholder="search" spellcheck="false" autofocus>
+    </div>
     <div class="view-switch" role="group" data-i18n-title="viewMode">
-      <button id="view-cards" data-i18n="cardsView" aria-pressed="true"></button>
-      <button id="view-list" data-i18n="listView" aria-pressed="false"></button>
+      <button id="view-cards" data-i18n="cardsView" aria-pressed="false"></button>
+      <button id="view-list" data-i18n="listView" aria-pressed="true"></button>
     </div>
     <button id="clear" class="quiet" data-i18n="clear"></button>
   </header>
@@ -29,7 +32,13 @@
     <aside><ul id="list" role="listbox" tabindex="0" data-i18n-title="featureTitle"></ul></aside>
     <main id="detail">
       <div class="detail-head"><span class="meta" id="meta"></span><button id="close-preview" class="quiet" data-i18n="closePreview"></button></div>
+      <div class="detail-handoff" id="detail-handoff" hidden>
+        <button id="handoff-translate" type="button"><span data-i18n="handoffTranslate"></span><kbd>⌘T</kbd></button>
+        <button id="handoff-ai" type="button"><span data-i18n="handoffAI"></span><kbd>⌘L</kbd></button>
+        <button id="handoff-note" type="button"><span data-i18n="handoffNote"></span><kbd>⌘⇧N</kbd></button>
+      </div>
       <div id="preview"></div>
+      <div class="detail-meta" id="detail-meta"></div>
       <div class="empty" id="empty"></div>
     </main>
   </div>
@@ -37,10 +46,10 @@
     <div class="footer-info"><span id="count"></span><span class="hint" id="hint"></span></div>
     <div class="buttons">
       <button id="show-preview" data-i18n="preview" aria-expanded="false"></button>
-      <button id="pin"></button>
-      <button id="copy" data-i18n="copy"></button>
-      <button id="delete" class="danger" data-i18n="delete"></button>
-      <button id="paste" class="primary" data-i18n="paste"></button>
+      <button id="pin"><span class="btn-label"></span><kbd>⌘</kbd><kbd>P</kbd></button>
+      <button id="copy"><span class="btn-label" data-i18n="copy"></span><kbd>⌘</kbd><kbd>↩</kbd></button>
+      <button id="delete" class="danger"><span class="btn-label" data-i18n="delete"></span><kbd>⌘</kbd><kbd>⌫</kbd></button>
+      <button id="paste" class="primary"><span class="btn-label" data-i18n="paste"></span><kbd>↩</kbd></button>
     </div>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
