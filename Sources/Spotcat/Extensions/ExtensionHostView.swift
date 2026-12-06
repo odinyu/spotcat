@@ -35,9 +35,21 @@ enum ExtensionIcon {
     static func symbolTile(_ name: String, color: NSColor) -> NSImage {
         let size: CGFloat = 64
         return NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            color.setFill()
-            NSBezierPath(roundedRect: rect.insetBy(dx: 4, dy: 4), xRadius: 13, yRadius: 13).fill()
-            let config = NSImage.SymbolConfiguration(pointSize: 26, weight: .semibold)
+            let tileRect = rect.insetBy(dx: 4, dy: 4)
+            let path = NSBezierPath(roundedRect: tileRect, xRadius: 14, yRadius: 14)
+            let topColor = color.blended(withFraction: 0.16, of: .white) ?? color
+            let bottomColor = color.blended(withFraction: 0.14, of: .black) ?? color
+            if let gradient = NSGradient(starting: topColor, ending: bottomColor) {
+                gradient.draw(in: path, angle: -90)
+            } else {
+                color.setFill()
+                path.fill()
+            }
+            NSColor.white.withAlphaComponent(0.24).setStroke()
+            let inner = NSBezierPath(roundedRect: tileRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 13.5, yRadius: 13.5)
+            inner.lineWidth = 1
+            inner.stroke()
+            let config = NSImage.SymbolConfiguration(pointSize: 25, weight: .semibold)
                 .applying(.init(paletteColors: [.white]))
             if let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
                 let s = symbol.size
@@ -223,10 +235,10 @@ final class BreadcrumbView: NSView {
     enum Style {
         case launcher, titlebar
 
-        var height: CGFloat { self == .launcher ? 54 : 52 }
-        /// 与聊天页 .topbar 的 padding（14px 14px 8px 10px）对齐；标题栏里让出红绿灯，并和它垂直居中
-        fileprivate var leading: CGFloat { self == .launcher ? 10 : 96 }
-        fileprivate var top: CGFloat { self == .launcher ? 14 : 10 }
+        var height: CGFloat { self == .launcher ? 40 : 44 }
+        /// 与标题栏或紧凑扩展顶部对齐；标题栏里让出红绿灯，并和它垂直居中
+        fileprivate var leading: CGFloat { self == .launcher ? 10 : 86 }
+        fileprivate var top: CGFloat { self == .launcher ? 6 : 8 }
     }
 
     var onClose: (() -> Void)?
@@ -240,6 +252,7 @@ final class BreadcrumbView: NSView {
     private let back = HoverButton(image: BreadcrumbView.symbol("chevron.left"))
     private let detach = HoverButton(image: BreadcrumbView.symbol("macwindow.on.rectangle"))
     private let pin = HoverButton(image: BreadcrumbView.symbol("pin"))
+    private let bottomHairline = HairlineView()
     /// 启动器里是「常驻」（失去焦点不隐藏），独立窗口里是「置顶」
     var isPinned = false {
         didSet { updatePin() }
@@ -260,12 +273,14 @@ final class BreadcrumbView: NSView {
         detach.setAccessibilityLabel(L10n.t("extension.detach"))
         pin.target = self
         pin.action = #selector(pinClicked)
+        pin.activeColor = Theme.accentNSColor
 
         let iconView = NSImageView(image: icon)
         iconView.imageScaling = .scaleProportionallyUpOrDown
 
         let nameLabel = NSTextField(labelWithString: extensionName)
-        nameLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        nameLabel.textColor = .secondaryLabelColor
         nameLabel.lineBreakMode = .byTruncatingTail
 
         let stack = NSStackView(views: [back, iconView, nameLabel])
@@ -281,6 +296,9 @@ final class BreadcrumbView: NSView {
         trailing.translatesAutoresizingMaskIntoConstraints = false
         addSubview(trailing)
 
+        bottomHairline.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bottomHairline)
+
         leadingConstraint = stack.leadingAnchor.constraint(equalTo: leadingAnchor)
         topConstraints = [
             stack.topAnchor.constraint(equalTo: topAnchor),
@@ -288,15 +306,22 @@ final class BreadcrumbView: NSView {
         ]
         NSLayoutConstraint.activate(topConstraints + [
             leadingConstraint,
-            back.widthAnchor.constraint(equalToConstant: 32),
-            detach.widthAnchor.constraint(equalToConstant: 32),
-            pin.widthAnchor.constraint(equalToConstant: 32),
-            iconView.widthAnchor.constraint(equalToConstant: 20),
-            iconView.heightAnchor.constraint(equalToConstant: 20),
-            stack.heightAnchor.constraint(equalToConstant: 32),
+            back.widthAnchor.constraint(equalToConstant: 28),
+            back.heightAnchor.constraint(equalToConstant: 28),
+            detach.widthAnchor.constraint(equalToConstant: 28),
+            detach.heightAnchor.constraint(equalToConstant: 28),
+            pin.widthAnchor.constraint(equalToConstant: 28),
+            pin.heightAnchor.constraint(equalToConstant: 28),
+            iconView.widthAnchor.constraint(equalToConstant: 16),
+            iconView.heightAnchor.constraint(equalToConstant: 16),
+            stack.heightAnchor.constraint(equalToConstant: 28),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -8),
-            trailing.heightAnchor.constraint(equalToConstant: 32),
-            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            trailing.heightAnchor.constraint(equalToConstant: 28),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            bottomHairline.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bottomHairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bottomHairline.bottomAnchor.constraint(equalTo: bottomAnchor),
+            bottomHairline.heightAnchor.constraint(equalToConstant: 1),
         ])
         applyStyle()
     }
@@ -323,7 +348,7 @@ final class BreadcrumbView: NSView {
     }
 
     fileprivate static func symbol(_ name: String) -> NSImage {
-        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)!
             .withSymbolConfiguration(config)!
     }
@@ -347,6 +372,7 @@ private final class HoverButton: NSButton {
     private var hovering = false { didSet { updateAppearance() } }
     /// 开关按钮打开时保持高亮（对应聊天页的 .icon-btn.active）
     var isActive = false { didSet { updateAppearance() } }
+    var activeColor: NSColor? { didSet { updateAppearance() } }
 
     convenience init(image: NSImage) {
         self.init(frame: .zero)
@@ -354,7 +380,7 @@ private final class HoverButton: NSButton {
         isBordered = false
         imagePosition = .imageOnly
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 6
         updateAppearance()
     }
 
@@ -373,10 +399,14 @@ private final class HoverButton: NSButton {
     }
 
     private func updateAppearance() {
-        let highlighted = hovering || isActive
-        contentTintColor = highlighted ? .labelColor : .secondaryLabelColor
-        // CGColor 不会跟随外观变化，切换深浅色时重新取
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            if isActive, let activeColor {
+                contentTintColor = activeColor
+                layer?.backgroundColor = activeColor.withAlphaComponent(0.14).cgColor
+                return
+            }
+            let highlighted = hovering || isActive
+            contentTintColor = highlighted ? .labelColor : .secondaryLabelColor
             layer?.backgroundColor = highlighted ? NSColor.labelColor.withAlphaComponent(0.07).cgColor : nil
         }
     }

@@ -527,9 +527,20 @@ private final class FileRowView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         typealias M = FileTreeView.Metrics
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         if isSelected || isHovered {
-            NSColor.labelColor.withAlphaComponent(isSelected ? 0.1 : 0.045).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+            let path = NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8)
+            if isSelected {
+                NSColor.labelColor.withAlphaComponent(isDark ? 0.13 : 0.085).setFill()
+                path.fill()
+                let border = isDark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.06)
+                border.setStroke()
+                path.lineWidth = 0.5
+                path.stroke()
+            } else {
+                NSColor.labelColor.withAlphaComponent(0.045).setFill()
+                path.fill()
+            }
         }
         // 层级引导线：对齐各级上级目录图标的中心，用很淡的线（separatorColor 在毛玻璃上会显得很重）
         NSColor.labelColor.withAlphaComponent(0.12).setFill()

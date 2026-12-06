@@ -54,4 +54,74 @@ enum FuzzyMatcher {
         if lower.starts(with: query) { total += 20 }
         return total - n / 5
     }
+
+    /// 返回最佳匹配的字符下标集合（用于列表高亮显示命中的字）
+    static func matchedIndices(query: [Character], in target: String) -> Set<Int>? {
+        let lower = Array(target.lowercased())
+        let original = Array(target)
+        let n = lower.count
+        let m = query.count
+        guard m > 0, m <= n else { return nil }
+        var next = 0
+        for char in lower where char == query[next] {
+            next += 1
+            if next == m { break }
+        }
+        guard next == m else { return nil }
+
+        let canDetectCamel = original.count == n
+        let charBonus: [Int] = (0..<n).map { i in
+            if i == 0 { return 25 }
+            let prev = lower[i - 1]
+            if prev == " " || prev == "-" || prev == "_" || prev == "." { return 22 }
+            if canDetectCamel, original[i - 1].isLowercase, original[i].isUppercase { return 20 }
+            if prev.isLetter != lower[i].isLetter { return 16 }
+            return 10
+        }
+
+        var prev = [Int](repeating: impossible, count: n)
+        var back = [[Int]](repeating: [Int](repeating: -1, count: n), count: m)
+        for j in 0..<m {
+            var cur = [Int](repeating: impossible, count: n)
+            var bestBeforeGap = impossible
+            var bestBeforeIndex = -1
+            for i in 0..<n {
+                if i >= 2, prev[i - 2] > bestBeforeGap {
+                    bestBeforeGap = prev[i - 2]
+                    bestBeforeIndex = i - 2
+                }
+                guard lower[i] == query[j] else { continue }
+                if j == 0 {
+                    cur[i] = charBonus[i] - min(i, 5)
+                    continue
+                }
+                var best = impossible
+                var parent = -1
+                if i >= 1, prev[i - 1] > impossible {
+                    best = prev[i - 1] + 8
+                    parent = i - 1
+                }
+                if bestBeforeGap > impossible, bestBeforeGap - 3 > best {
+                    best = bestBeforeGap - 3
+                    parent = bestBeforeIndex
+                }
+                if best > impossible {
+                    cur[i] = best + charBonus[i]
+                    back[j][i] = parent
+                }
+            }
+            prev = cur
+        }
+
+        guard let endIndex = prev.indices.max(by: { prev[$0] < prev[$1] }), prev[endIndex] > impossible else { return nil }
+        var indices = Set<Int>()
+        var cursor = endIndex
+        var j = m - 1
+        while j >= 0 && cursor >= 0 {
+            indices.insert(cursor)
+            cursor = back[j][cursor]
+            j -= 1
+        }
+        return canDetectCamel ? indices : nil
+    }
 }

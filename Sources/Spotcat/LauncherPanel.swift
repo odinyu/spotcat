@@ -138,3 +138,327 @@ final class BadgeView: NSView {
         label.frame = NSRect(x: 0, y: ((bounds.height - height) / 2).rounded(), width: bounds.width, height: height)
     }
 }
+
+/// 浮动面板外圈 1pt 玻璃高光描边（不拦截鼠标事件，盖在最顶层统一框住搜索和扩展视图）
+final class PanelRimView: NSView {
+    private let cornerRadius: CGFloat
+
+    init(cornerRadius: CGFloat) {
+        self.cornerRadius = cornerRadius
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let stroke = isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)
+        stroke.setStroke()
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: cornerRadius - 0.5, yRadius: cornerRadius - 0.5)
+        path.lineWidth = 1
+        path.stroke()
+    }
+}
+
+/// 1pt 半透明分割线
+final class HairlineView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let color = isDark ? NSColor.white.withAlphaComponent(0.09) : NSColor.labelColor.withAlphaComponent(0.08)
+        color.setFill()
+        dirtyRect.fill()
+    }
+}
+
+struct FooterAction {
+    let label: String
+    let keys: [String]
+    let primary: Bool
+    var onClick: (() -> Void)? = nil
+}
+
+/// 实体按键胶囊（Raycast 风格底栏键帽）
+private final class KeycapView: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    init(key: String) {
+        super.init(frame: .zero)
+        label.stringValue = key
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.alignment = .center
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize {
+        let width = max(20, ceil(label.intrinsicContentSize.width) + 10)
+        return NSSize(width: width, height: 20)
+    }
+
+    override func layout() {
+        super.layout()
+        let h = ceil(label.intrinsicContentSize.height)
+        label.frame = NSRect(x: 0, y: ((bounds.height - h) / 2).rounded(), width: bounds.width, height: h)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let fill = isDark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.06)
+        let stroke = isDark ? NSColor.white.withAlphaComponent(0.15) : NSColor.black.withAlphaComponent(0.12)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25), xRadius: 4.5, yRadius: 4.5)
+        fill.setFill()
+        path.fill()
+        stroke.setStroke()
+        path.lineWidth = 0.5
+        path.stroke()
+    }
+}
+
+private final class FooterActionItemView: NSView {
+    private let onClick: (() -> Void)?
+    private var hovering = false { didSet { needsDisplay = true } }
+
+    override var mouseDownCanMoveWindow: Bool { onClick == nil }
+
+    init(action: FooterAction) {
+        self.onClick = action.onClick
+        super.init(frame: .zero)
+
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let text = NSTextField(labelWithString: action.label)
+        text.font = .systemFont(ofSize: 11.5, weight: action.primary ? .medium : .regular)
+        text.textColor = action.primary ? .labelColor : .secondaryLabelColor
+        stack.addArrangedSubview(text)
+
+        let keysStack = NSStackView()
+        keysStack.orientation = .horizontal
+        keysStack.alignment = .centerY
+        keysStack.spacing = 3
+        for key in action.keys {
+            keysStack.addArrangedSubview(KeycapView(key: key))
+        }
+        stack.addArrangedSubview(keysStack)
+
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: onClick == nil ? 0 : 6),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: onClick == nil ? 0 : -6),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard onClick != nil else { return }
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if onClick != nil { hovering = true }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard hovering, onClick != nil else { return }
+        NSColor.labelColor.withAlphaComponent(0.07).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let onClick {
+            onClick()
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+}
+
+/// 底部栏左/右提示容器：左侧淡 DEV 标签 + 引导文案，右侧结构化键帽动作或临时反馈胶囊
+final class LauncherFooterBar: NSView {
+    private let leftStack = NSStackView()
+    private let devPill = DevFooterPill()
+    private let leftLabel = NSTextField(labelWithString: "")
+    private let rightStack = NSStackView()
+    private let flashPill = FooterFlashPill()
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+
+        leftStack.orientation = .horizontal
+        leftStack.alignment = .centerY
+        leftStack.spacing = 8
+        leftStack.translatesAutoresizingMaskIntoConstraints = false
+
+        devPill.isHidden = !AppEnvironment.isDevelopment
+        leftLabel.font = .systemFont(ofSize: 11)
+        leftLabel.textColor = .tertiaryLabelColor
+        leftLabel.lineBreakMode = .byTruncatingTail
+        leftLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        if AppEnvironment.isDevelopment {
+            leftStack.addArrangedSubview(devPill)
+        }
+        leftStack.addArrangedSubview(leftLabel)
+
+        rightStack.orientation = .horizontal
+        rightStack.alignment = .centerY
+        rightStack.spacing = 10
+        rightStack.translatesAutoresizingMaskIntoConstraints = false
+
+        flashPill.isHidden = true
+        flashPill.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(leftStack)
+        addSubview(rightStack)
+        addSubview(flashPill)
+
+        NSLayoutConstraint.activate([
+            leftStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            leftStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            leftStack.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -12),
+
+            rightStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            rightStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            flashPill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            flashPill.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        NSColor.labelColor.withAlphaComponent(isDark ? 0.035 : 0.025).setFill()
+        dirtyRect.fill()
+    }
+
+    func update(leftText: String, actions: [FooterAction]) {
+        flashPill.isHidden = true
+        rightStack.isHidden = false
+        leftLabel.stringValue = leftText
+        rebuildActions(actions)
+    }
+
+    func flash(_ message: String) {
+        flashPill.text = message
+        flashPill.isHidden = false
+        rightStack.isHidden = true
+    }
+
+    private func rebuildActions(_ actions: [FooterAction]) {
+        rightStack.arrangedSubviews.forEach {
+            rightStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        for (idx, action) in actions.enumerated() {
+            if idx > 0 {
+                let sep = FooterSeparatorView()
+                sep.translatesAutoresizingMaskIntoConstraints = false
+                NSLayoutConstraint.activate([
+                    sep.widthAnchor.constraint(equalToConstant: 1),
+                    sep.heightAnchor.constraint(equalToConstant: 12),
+                ])
+                rightStack.addArrangedSubview(sep)
+            }
+            rightStack.addArrangedSubview(FooterActionItemView(action: action))
+        }
+    }
+}
+
+private final class FooterSeparatorView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(0.12).setFill()
+        dirtyRect.fill()
+    }
+}
+
+private final class DevFooterPill: NSView {
+    private let label = NSTextField(labelWithString: "DEV")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: 10, weight: .semibold)
+        label.textColor = .tertiaryLabelColor
+        label.alignment = .center
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize {
+        let size = label.intrinsicContentSize
+        return NSSize(width: ceil(size.width) + 10, height: ceil(size.height) + 4)
+    }
+
+    override func layout() {
+        super.layout()
+        let h = ceil(label.intrinsicContentSize.height)
+        label.frame = NSRect(x: 0, y: ((bounds.height - h) / 2).rounded(), width: bounds.width, height: h)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(0.07).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+    }
+}
+
+private final class FooterFlashPill: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    var text: String = "" {
+        didSet {
+            label.stringValue = text
+            invalidateIntrinsicContentSize()
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: 11.5, weight: .medium)
+        label.textColor = Theme.accentNSColor
+        label.alignment = .center
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize {
+        let size = label.intrinsicContentSize
+        return NSSize(width: ceil(size.width) + 14, height: 22)
+    }
+
+    override func layout() {
+        super.layout()
+        let h = ceil(label.intrinsicContentSize.height)
+        label.frame = NSRect(x: 0, y: ((bounds.height - h) / 2).rounded(), width: bounds.width, height: h)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.accentNSColor.withAlphaComponent(0.14).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+    }
+}

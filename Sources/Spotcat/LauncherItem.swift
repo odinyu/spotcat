@@ -95,6 +95,62 @@ enum LauncherItem {
         }
     }
 
+    /// 搜索框未选中文本时，⌘C 可直接复制的内容
+    var copyableText: String? {
+        switch self {
+        case .answer(let answer): return answer.copyText
+        case .file(let file): return file.url.path
+        case .app(let app): return app.url.path
+        case .url(let url): return url.absoluteString
+        case .quicklink(let link, let query): return link.resolvedURL(query: query)?.absoluteString
+        case .webSearch(let link, let query): return link.resolvedURL(query: query)?.absoluteString
+        default: return nil
+        }
+    }
+
+    /// 列表行里的次要说明文字
+    var subtitle: String? {
+        switch self {
+        case .file(let file):
+            return file.snippet ?? (file.url.path as NSString).abbreviatingWithTildeInPath
+        case .indexed(let ref):
+            return ref.item.subtitle
+        case .url(let url):
+            return url.absoluteString
+        case .quicklink(let link, let query):
+            return link.resolvedURL(query: query)?.absoluteString
+        case .webSearch(_, let query):
+            return query
+        case .searchFiles(let term, _):
+            return term.isEmpty ? nil : term
+        case .ask(let prompt, _):
+            return prompt
+        default:
+            return nil
+        }
+    }
+
+    /// 列表行右侧的轻量类型标签
+    var kindLabel: String {
+        let zh = L10n.language == "zh-Hans"
+        switch self {
+        case .app: return zh ? "应用" : "Application"
+        case .feature, .indexed: return zh ? "扩展" : "Extension"
+        case .chat: return "AI"
+        case .command: return zh ? "命令" : "Command"
+        case .file: return zh ? "文件" : "File"
+        case .url: return zh ? "网址" : "URL"
+        case .quicklink: return zh ? "快捷链接" : "Quicklink"
+        case .webSearch: return zh ? "网页搜索" : "Web Search"
+        case .searchFiles: return zh ? "文件搜索" : "File Search"
+        case .answer: return zh ? "结果" : "Result"
+        case .windowAction(let id, _, _):
+            return id.hasPrefix("win:") ? (zh ? "切换窗口" : "Window") : (zh ? "窗口排布" : "Window")
+        case .tempNote: return zh ? "临时笔记" : "Note"
+        case .ask: return zh ? "AI 提问" : "Ask AI"
+        }
+    }
+
     /// 在「匹配推荐」里的排序和开关用的 key（SettingsStore.suggestionOrder）
     var suggestionKey: String? {
         switch self {

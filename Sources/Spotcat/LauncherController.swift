@@ -4,35 +4,38 @@ import Combine
 
 final class LauncherController: NSObject {
     private enum Layout {
-        static let width: CGFloat = 800
-        static let searchHeight: CGFloat = 64
-        static let maxGridHeight: CGFloat = 440
+        static let width: CGFloat = 740
+        static let searchHeight: CGFloat = 56
+        static let footerHeight: CGFloat = 38
+        static let maxGridHeight: CGFloat = 420
         /// 文件搜索的列表可以更高（和扩展面板一样的总高度）
-        static let maxFileListHeight: CGFloat = 560 - 64 - 1
+        static let maxFileListHeight: CGFloat = 560 - 56 - 1 - 38
         static let filesPerGroup = 5
         static let extensionHeight: CGFloat = 560
         /// 隐藏超过这个时间再呼出，就退出扩展回到搜索
         static let extensionKeepAlive: TimeInterval = 90
         static let cornerRadius: CGFloat = 14
-        static let horizontalPadding: CGFloat = 22
-        static let avatarSize: CGFloat = 32
-        static let maxResults = 45
-        static let maxRecents = 18
+        static let horizontalPadding: CGFloat = 18
+        static let maxResults = 30
+        static let maxRecents = 12
     }
 
     private static let savedPositionKey = "panelTopLeft"
 
     private let panel = LauncherPanel()
     private let container = FlippedView()
-    private let avatarButton = NSButton()
+    private let searchIconView = NSImageView()
     /// 常驻：失去焦点时不隐藏。跟随设置里的开关，扩展和聊天顶栏的图钉也改这个设置
     private var isPinned = false
     private var cancellables = Set<AnyCancellable>()
     private let searchField = NSTextField()
-    private let divider = NSBox()
+    private let divider = HairlineView()
     private let scrollView = NSScrollView()
     private let grid = ResultsGridView()
     private var gridHeight: CGFloat = 0
+    private let footerDivider = HairlineView()
+    private let footerBar = LauncherFooterBar()
+    private var footerFlashWork: DispatchWorkItem?
 
     private let index = AppIndex()
     private let extensions = ExtensionManager.shared
@@ -53,8 +56,6 @@ final class LauncherController: NSObject {
     private var isClipboardShelf: Bool { chatView == nil && activeHost?.prefersClipboardShelf == true }
     /// 聊天面板盖在扩展（或搜索）之上，返回时回到原处
     private var chatView: ChatView?
-    /// 开发版标签，只在搜索界面显示（扩展和聊天有自己的顶栏按钮）
-    private var devBadge: BadgeView?
     private var lastHiddenAt: Date?
     private let iconCache = NSCache<NSString, NSImage>()
     /// 区分代码设置 frame 和用户拖动，只保存后者
@@ -178,8 +179,22 @@ final class LauncherController: NSObject {
            Date().timeIntervalSince(hiddenAt) > Layout.extensionKeepAlive {
             exitExtension()
         }
+        grid.showShortcutHints = false
         updateFrame(anchorToScreen: true)
+        let wasHidden = !panel.isVisible
+        if wasHidden {
+            panel.alphaValue = 0
+        }
         panel.makeKeyAndOrderFront(nil)
+        if wasHidden {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.11
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+        } else {
+            panel.alphaValue = 1
+        }
         if let chat = chatView {
             panel.makeFirstResponder(chat.webView)
         } else if let host = activeHost {
@@ -193,7 +208,9 @@ final class LauncherController: NSObject {
 
     func hide() {
         chordModifiers = nil
+        grid.showShortcutHints = false
         panel.orderOut(nil)
+        panel.alphaValue = 1
         lastHiddenAt = Date()
     }
 
@@ -223,7 +240,7 @@ final class LauncherController: NSObject {
         panel.setFrame(NSRect(x: 0, y: 0, width: Layout.width, height: Layout.searchHeight), display: false)
 
         let effect = NSVisualEffectView()
-        effect.material = .popover
+        effect.material = .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
         // 用 maskImage 做圆角：layer.cornerRadius + masksToBounds 会让毛玻璃每帧离屏渲染
@@ -235,27 +252,12 @@ final class LauncherController: NSObject {
         container.autoresizingMask = [.width, .height]
         effect.addSubview(container)
 
-        // 右侧头像：点击打开设置的「个人资料」
-        let avatarX = Layout.width - Layout.horizontalPadding - Layout.avatarSize
-        avatarButton.frame = NSRect(x: avatarX, y: (Layout.searchHeight - Layout.avatarSize) / 2,
-                                    width: Layout.avatarSize, height: Layout.avatarSize)
-        avatarButton.autoresizingMask = [.minXMargin]
-        avatarButton.isBordered = false
-        avatarButton.title = ""
-        avatarButton.imagePosition = .imageOnly
-        avatarButton.imageScaling = .scaleProportionallyUpOrDown
-        avatarButton.target = self
-        avatarButton.action = #selector(openProfile)
-        container.addSubview(avatarButton)
+        let rim = PanelRimView(cornerRadius: Layout.cornerRadius)
+        rim.frame = effect.bounds
+        rim.autoresizingMask = [.width, .height]
+        effect.addSubview(rim)
 
         let settings = SettingsStore.shared
-        settings.$avatar.combineLatest(settings.$nickname)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] avatar, nickname in
-                self?.avatarButton.image = NSImage.avatar(avatar, name: nickname, size: Layout.avatarSize)
-                self?.avatarButton.toolTip = nickname.isEmpty ? L10n.t("settings.tab.profile") : nickname
-            }
-            .store(in: &cancellables)
 
         settings.$keepOpen
             .sink { [weak self] pinned in
@@ -264,49 +266,62 @@ final class LauncherController: NSObject {
             }
             .store(in: &cancellables)
 
-        // 开发版在头像左边显示 DEV 标签，避免和正式版混淆
-        var trailingX = avatarX
-        if AppEnvironment.isDevelopment {
-            let size = NSSize(width: 38, height: 18)
-            trailingX = avatarX - size.width - 10
-            let badge = BadgeView(text: "DEV", color: NSColor(srgbRed: 1, green: 0.69, blue: 0.13, alpha: 1))
-            badge.frame = NSRect(x: trailingX, y: (Layout.searchHeight - size.height) / 2, width: size.width, height: size.height)
-            badge.autoresizingMask = [.minXMargin]
-            badge.toolTip = AppEnvironment.appName
-            container.addSubview(badge)
-            devBadge = badge
-        }
+        let iconSize: CGFloat = 17
+        searchIconView.frame = NSRect(x: Layout.horizontalPadding, y: (Layout.searchHeight - iconSize) / 2,
+                                      width: iconSize, height: iconSize)
+        searchIconView.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
+        searchIconView.contentTintColor = .tertiaryLabelColor
+        searchIconView.imageScaling = .scaleProportionallyDown
+        container.addSubview(searchIconView)
 
-        searchField.frame = NSRect(x: Layout.horizontalPadding, y: (Layout.searchHeight - 34) / 2,
-                                   width: trailingX - Layout.horizontalPadding - 12, height: 34)
+        let searchX = searchIconView.frame.maxX + 12
+        searchField.frame = NSRect(x: searchX, y: (Layout.searchHeight - 28) / 2,
+                                   width: Layout.width - Layout.horizontalPadding - searchX, height: 28)
         searchField.autoresizingMask = [.width]
         searchField.isBordered = false
         searchField.drawsBackground = false
         searchField.focusRingType = .none
-        searchField.font = .systemFont(ofSize: 26, weight: .light)
+        searchField.font = .systemFont(ofSize: 19, weight: .regular)
         searchField.placeholderString = L10n.t("search.placeholder")
         searchField.cell?.usesSingleLineMode = true
         searchField.cell?.isScrollable = true
         searchField.delegate = self
         container.addSubview(searchField)
 
-        divider.boxType = .separator
         divider.frame = NSRect(x: 0, y: Layout.searchHeight, width: Layout.width, height: 1)
         divider.autoresizingMask = [.width]
         container.addSubview(divider)
 
+        footerDivider.autoresizingMask = [.width]
+        container.addSubview(footerDivider)
+
+        footerBar.autoresizingMask = [.width]
+        container.addSubview(footerBar)
+
         grid.iconProvider = { [weak self] item in self?.icon(for: item) ?? NSImage() }
         grid.onActivate = { [weak self] item in self?.activate(item) }
+        grid.onSelectionChange = { [weak self] item in
+            self?.updateFooter(for: item)
+        }
         fileTree.onActivate = { [weak self] url in self?.activate(.file(FileItem(url: url))) }
         fileTree.onFilterChange = { [weak self] key in
             self?.fileFilter = key
             self?.search()
         }
 
-        // 搜索里 ⌘↩ 在访达中显示；扩展/聊天里按 Esc 返回上一级。在分发给第一响应者（含 WebView）之前拦截
+        // 搜索里 ⌘1–⌘9 直达、⌘C 复制、⌘↩ 访达、⌃N/⌃P 上下；按住 ⌘ 展示序号胶囊；扩展/聊天里按 Esc 返回上一级
         panel.onFlagsChanged = { [weak self] event in
-            guard let self, let chord = self.chordModifiers else { return }
-            if !event.modifierFlags.isSuperset(of: chord) { self.chordModifiers = nil }
+            guard let self else { return }
+            if let chord = self.chordModifiers, !event.modifierFlags.isSuperset(of: chord) {
+                self.chordModifiers = nil
+            }
+            if self.activeHost == nil, self.chatView == nil, !self.isFileMode {
+                let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                self.grid.showShortcutHints = mods == .command
+            } else {
+                self.grid.showShortcutHints = false
+            }
         }
         panel.keyDownInterceptor = { [weak self] event in
             guard let self else { return false }
@@ -319,6 +334,34 @@ final class LauncherController: NSObject {
                 return true
             }
             if self.activeHost == nil, self.chatView == nil {
+                // ⌃N / ⌃P：像 Raycast / Emacs 一样上下切换结果，手不离开主键区
+                if modifiers == .control, let ch = event.charactersIgnoringModifiers?.lowercased() {
+                    if ch == "n" {
+                        if self.isFileMode { self.fileTree.moveSelection(by: 1) } else { self.grid.moveSelection(.down) }
+                        return true
+                    }
+                    if ch == "p" {
+                        if self.isFileMode { self.fileTree.moveSelection(by: -1) } else { self.grid.moveSelection(.up) }
+                        return true
+                    }
+                }
+                // ⌘1–⌘9：直接触发前 9 个结果
+                if modifiers == .command, !self.isFileMode,
+                   let ch = event.charactersIgnoringModifiers, ch.count == 1,
+                   let num = Int(ch), (1...9).contains(num) {
+                    return self.grid.activateItem(at: num - 1)
+                }
+                // ⌘C：搜索框没有选中文字时，复制当前结果（计算结果/文件路径/网址）
+                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c",
+                   (self.searchField.currentEditor()?.selectedRange.length ?? 0) == 0 {
+                    let copyText = self.isFileMode ? self.fileTree.selectedURL?.path : self.grid.selectedItem?.copyableText
+                    if let copyText, !copyText.isEmpty {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(copyText, forType: .string)
+                        self.flashFooter(L10n.language == "zh-Hans" ? "✓ 已复制到剪贴板" : "✓ Copied")
+                        return true
+                    }
+                }
                 // 计算结果：⌘↩ 复制并打开系统计算器
                 if event.keyCode == UInt16(kVK_Return), modifiers == .command, !self.isFileMode,
                    case .answer(let answer)? = self.grid.selectedItem, let app = answer.companionApp {
@@ -367,11 +410,18 @@ final class LauncherController: NSObject {
         } else {
             let listHeight = min(gridHeight, isFileMode ? Layout.maxFileListHeight : Layout.maxGridHeight)
             let isEmpty = listHeight == 0
-            height = Layout.searchHeight + (isEmpty ? 0 : 1 + listHeight)
+            height = Layout.searchHeight + (isEmpty ? 0 : 1 + listHeight + 1 + Layout.footerHeight)
 
             divider.isHidden = isEmpty
             scrollView.isHidden = isEmpty
+            footerDivider.isHidden = isEmpty
+            footerBar.isHidden = isEmpty
             scrollView.frame = NSRect(x: 0, y: Layout.searchHeight + 1, width: Layout.width, height: listHeight)
+            if !isEmpty {
+                let footerY = Layout.searchHeight + 1 + listHeight
+                footerDivider.frame = NSRect(x: 0, y: footerY, width: Layout.width, height: 1)
+                footerBar.frame = NSRect(x: 0, y: footerY + 1, width: Layout.width, height: Layout.footerHeight)
+            }
         }
 
         let top: CGFloat
@@ -521,7 +571,7 @@ final class LauncherController: NSObject {
                 + [ResultSection(title: L10n.t("section.matches"), detail: nil, items: matched)]
         }
 
-        gridHeight = grid.update(sections: sections, width: Layout.width, keepSelection: keepSelection)
+        gridHeight = grid.update(sections: sections, width: Layout.width, keepSelection: keepSelection, highlightQuery: query)
         updateFrame()
     }
 
@@ -611,6 +661,7 @@ final class LauncherController: NSObject {
         guard enabled != isFileMode else { return }
         isFileMode = enabled
         scrollView.documentView = enabled ? fileTree : grid
+        updateFooter(for: enabled ? nil : grid.selectedItem)
     }
 
     private func item(forID id: String) -> LauncherItem? {
@@ -768,10 +819,6 @@ final class LauncherController: NSObject {
         }
     }
 
-    @objc private func openProfile() {
-        (NSApp.delegate as? AppDelegate)?.showSettings(tab: .profile)
-    }
-
     private func openChat(_ request: ChatRequest) {
         // 直接提问始终单独开窗口，不嵌进搜索面板
         if request.source == "ask" {
@@ -858,13 +905,85 @@ final class LauncherController: NSObject {
     }
 
     private func setSearchChromeHidden(_ hidden: Bool) {
-        avatarButton.isHidden = hidden
-        devBadge?.isHidden = hidden
+        searchIconView.isHidden = hidden
         searchField.isHidden = hidden
         if hidden {
             divider.isHidden = true
             scrollView.isHidden = true
+            footerDivider.isHidden = true
+            footerBar.isHidden = true
         }
+    }
+
+    private func updateFooter(for item: LauncherItem?) {
+        footerFlashWork?.cancel()
+        let zh = L10n.language == "zh-Hans"
+        if isFileMode {
+            let left = zh ? "Tab 切换目录/补全 · ⌃N/P 上下" : "Tab Filter/Complete · ⌃N/P Move"
+            var actions: [FooterAction] = []
+            if fileTree.selectedURL != nil {
+                actions.append(FooterAction(label: zh ? "访达显示" : "Finder", keys: ["⌘", "↩"], primary: false))
+                actions.append(FooterAction(label: zh ? "打开" : "Open", keys: ["↩"], primary: true))
+            }
+            footerBar.update(leftText: left, actions: actions)
+            return
+        }
+        let left = zh ? "空格 搜文件 · tr 翻译 · ai 提问 · note 笔记" : "Space Files · tr Translate · ai Ask · note Note"
+        guard let item else {
+            footerBar.update(leftText: left, actions: [])
+            return
+        }
+        var actions: [FooterAction]
+        switch item {
+        case .answer(let answer):
+            var list = [FooterAction(label: zh ? "复制结果" : "Copy Result", keys: ["↩"], primary: true)]
+            if answer.companionApp != nil {
+                list.insert(FooterAction(label: zh ? "系统计算器" : "Calculator", keys: ["⌘", "↩"], primary: false), at: 0)
+            }
+            actions = list
+        case .file:
+            actions = [
+                FooterAction(label: zh ? "访达显示" : "Finder", keys: ["⌘", "↩"], primary: false),
+                FooterAction(label: zh ? "打开" : "Open", keys: ["↩"], primary: true),
+            ]
+        case .app:
+            actions = [
+                FooterAction(label: zh ? "访达显示" : "Finder", keys: ["⌘", "↩"], primary: false),
+                FooterAction(label: zh ? "打开" : "Open", keys: ["↩"], primary: true),
+            ]
+        case .url, .quicklink, .webSearch:
+            actions = [
+                FooterAction(label: zh ? "打开链接" : "Open URL", keys: ["↩"], primary: true),
+            ]
+        case .windowAction(let id, _, _):
+            actions = [
+                FooterAction(
+                    label: id.hasPrefix("win:") ? (zh ? "切换窗口" : "Switch Window") : (zh ? "调整窗口" : "Resize Window"),
+                    keys: ["↩"],
+                    primary: true
+                ),
+            ]
+        case .tempNote:
+            actions = [
+                FooterAction(label: zh ? "打开笔记" : "Open Note", keys: ["↩"], primary: true),
+            ]
+        case .ask, .chat:
+            actions = [FooterAction(label: zh ? "提问" : "Ask AI", keys: ["↩"], primary: true)]
+        default:
+            actions = [FooterAction(label: zh ? "打开" : "Open", keys: ["↩"], primary: true)]
+        }
+        footerBar.update(leftText: left, actions: actions)
+    }
+
+    private func flashFooter(_ message: String) {
+        footerFlashWork?.cancel()
+        footerBar.flash(message)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.updateFooter(for: self.isFileMode ? nil : self.grid.selectedItem)
+        }
+        footerFlashWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
     private func icon(for item: LauncherItem) -> NSImage {
@@ -953,14 +1072,11 @@ extension LauncherController: NSTextFieldDelegate {
             grid.moveSelection(.down)
         case #selector(NSResponder.moveUp(_:)):
             grid.moveSelection(.up)
-        // 有结果时左右键/Tab 在网格里移动（和 uTools 一致），没有结果时仍然移动光标
-        case #selector(NSResponder.moveLeft(_:)) where !grid.items.isEmpty:
-            grid.moveSelection(.left)
-        case #selector(NSResponder.moveRight(_:)) where !grid.items.isEmpty,
-             #selector(NSResponder.insertTab(_:)) where !grid.items.isEmpty:
-            grid.moveSelection(.right)
+        // 左右方向键始终留给搜索框编辑文字；Tab / ⇧Tab 在结果列表里上下移动
+        case #selector(NSResponder.insertTab(_:)) where !grid.items.isEmpty:
+            grid.moveSelection(.down)
         case #selector(NSResponder.insertBacktab(_:)) where !grid.items.isEmpty:
-            grid.moveSelection(.left)
+            grid.moveSelection(.up)
         case #selector(NSResponder.insertNewline(_:)):
             grid.activateSelection()
         case #selector(NSResponder.cancelOperation(_:)):
