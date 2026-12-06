@@ -1,0 +1,22 @@
+{
+  "id": "translate",
+  "name": "__MSG_name__",
+  "version": "1.0.0",
+  "description": "__MSG_description__",
+  "author": "Spotcat",
+  "icon": "sf:character.book.closed.fill",
+  "iconColor": "#3B82F6",
+  "main": "index.html",
+  "defaultLocale": "zh-Hans",
+  "permissions": ["network", "ai"],
+  "features": [
+    {
+      "code": "translate",
+      "title": "__MSG_featureTitle__",
+      "keywords": ["__MSG_kwTranslate__", "translate", "fy", "tr", "fanyi"],
+      "matches": [
+        { "type": "text", "minLength": 2, "maxLength": 2000 }
+      ]
+    }
+  ]
+}
