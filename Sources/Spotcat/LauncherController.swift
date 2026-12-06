@@ -56,6 +56,8 @@ final class LauncherController: NSObject {
     private var isClipboardShelf: Bool { chatView == nil && activeHost?.prefersClipboardShelf == true }
     /// 聊天面板盖在扩展（或搜索）之上，返回时回到原处
     private var chatView: ChatView?
+    /// 右下角 Raycast 风格动作面板浮层（⌘K）
+    private var actionPanel: ActionPanelOverlay?
     private var lastHiddenAt: Date?
     private let iconCache = NSCache<NSString, NSImage>()
     /// 区分代码设置 frame 和用户拖动，只保存后者
@@ -86,6 +88,17 @@ final class LauncherController: NSObject {
         index.refreshIfNeeded()
         FileIndex.shared.start()
         installAIAskHandler()
+        QuickLookPreviewer.shared.onMoveSelection = { [weak self] delta in
+            guard let self else { return }
+            if self.isFileMode {
+                self.fileTree.moveSelection(by: delta)
+            } else {
+                self.grid.moveSelection(delta > 0 ? .down : .up)
+            }
+        }
+        QuickLookPreviewer.shared.onClose = { [weak self] in
+            self?.panel.makeKeyAndOrderFront(nil)
+        }
     }
 
     // MARK: - Show / hide
@@ -208,6 +221,8 @@ final class LauncherController: NSObject {
 
     func hide() {
         chordModifiers = nil
+        dismissActionPanel()
+        QuickLookPreviewer.shared.close()
         grid.showShortcutHints = false
         panel.orderOut(nil)
         panel.alphaValue = 1
@@ -302,21 +317,34 @@ final class LauncherController: NSObject {
         grid.iconProvider = { [weak self] item in self?.icon(for: item) ?? NSImage() }
         grid.onActivate = { [weak self] item in self?.activate(item) }
         grid.onSelectionChange = { [weak self] item in
-            self?.updateFooter(for: item)
+            guard let self else { return }
+            if QuickLookPreviewer.shared.isVisible {
+                if case .file(let file)? = item {
+                    QuickLookPreviewer.shared.update(url: file.url)
+                } else {
+                    QuickLookPreviewer.shared.close()
+                }
+            }
+            self.updateFooter(for: item)
         }
         fileTree.onActivate = { [weak self] url in self?.activate(.file(FileItem(url: url))) }
         fileTree.onFilterChange = { [weak self] key in
             self?.fileFilter = key
             self?.search()
         }
+        fileTree.onSelectionChange = { [weak self] url in
+            guard let self else { return }
+            QuickLookPreviewer.shared.update(url: url)
+            if self.isFileMode { self.updateFooter(for: nil) }
+        }
 
-        // 搜索里 ⌘1–⌘9 直达、⌘C 复制、⌘↩ 访达、⌃N/⌃P 上下；按住 ⌘ 展示序号胶囊；扩展/聊天里按 Esc 返回上一级
+        // 搜索里 ⌘1–⌘9 直达、⌘C 复制、⌘↩ 访达、⌘K 动作面板、⌘Y 快速预览、⌃N/⌃P 上下；按住 ⌘ 展示序号胶囊；扩展/聊天里按 Esc 返回或关闭
         panel.onFlagsChanged = { [weak self] event in
             guard let self else { return }
             if let chord = self.chordModifiers, !event.modifierFlags.isSuperset(of: chord) {
                 self.chordModifiers = nil
             }
-            if self.activeHost == nil, self.chatView == nil, !self.isFileMode {
+            if self.activeHost == nil, self.chatView == nil, self.actionPanel == nil, !self.isFileMode {
                 let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
                 self.grid.showShortcutHints = mods == .command
             } else {
@@ -326,6 +354,22 @@ final class LauncherController: NSObject {
         panel.keyDownInterceptor = { [weak self] event in
             guard let self else { return false }
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            // 动作面板打开时优先接管 Esc / ⌃N / ⌃P / ⌘K，其余字符交由动作搜索框处理
+            if let actionPanel = self.actionPanel {
+                if event.keyCode == UInt16(kVK_Escape), modifiers.isEmpty {
+                    self.dismissActionPanel()
+                    return true
+                }
+                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
+                    self.dismissActionPanel()
+                    return true
+                }
+                if modifiers == .control, let ch = event.charactersIgnoringModifiers?.lowercased() {
+                    if ch == "n" { actionPanel.moveSelection(by: 1); return true }
+                    if ch == "p" { actionPanel.moveSelection(by: -1); return true }
+                }
+                return false
+            }
             // 二级快捷键：主快捷键的修饰键一直按着，再按设好的键。没设的键照常处理（如 ⌘V 粘贴）
             if let chord = self.chordModifiers, modifiers == chord,
                let key = event.characters(byApplyingModifiers: [])?.lowercased(), !key.isEmpty,
@@ -344,6 +388,22 @@ final class LauncherController: NSObject {
                         if self.isFileMode { self.fileTree.moveSelection(by: -1) } else { self.grid.moveSelection(.up) }
                         return true
                     }
+                }
+                // ⌘K：弹出上下文动作菜单
+                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
+                    self.toggleActionPanel()
+                    return true
+                }
+                // ⌘Y：文件搜索或主搜索文件条目呼出 Quick Look 预览
+                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "y",
+                   let previewURL = self.isFileMode ? self.fileTree.selectedURL : self.selectedFilePreviewURL {
+                    QuickLookPreviewer.shared.toggle(url: previewURL, above: self.panel)
+                    return true
+                }
+                // Quick Look 浮在面板上方时，Esc 先关掉预览
+                if event.keyCode == UInt16(kVK_Escape), modifiers.isEmpty, QuickLookPreviewer.shared.isVisible {
+                    QuickLookPreviewer.shared.close()
+                    return true
                 }
                 // ⌘1–⌘9：直接触发前 9 个结果
                 if modifiers == .command, !self.isFileMode,
@@ -756,6 +816,8 @@ final class LauncherController: NSObject {
             window.bringToFront()
             return
         }
+        dismissActionPanel()
+        QuickLookPreviewer.shared.close()
         let raw = searchField.stringValue
         let payload = payload ?? (trigger == .match ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : raw)
 
@@ -842,6 +904,8 @@ final class LauncherController: NSObject {
             return
         }
         guard chatView == nil, let chat = ChatView(request: request) else { return }
+        dismissActionPanel()
+        QuickLookPreviewer.shared.close()
         chat.onBack = { [weak self] in self?.closeChat() }
         chat.onHide = { [weak self] in self?.hide() }
         chat.onDetach = { [weak self] in self?.detachChat() }
@@ -927,11 +991,15 @@ final class LauncherController: NSObject {
     private func updateFooter(for item: LauncherItem?) {
         footerFlashWork?.cancel()
         let zh = L10n.language == "zh-Hans"
+        let actionHint = FooterAction(label: zh ? "动作" : "Actions", keys: ["⌘", "K"], primary: false) { [weak self] in
+            self?.toggleActionPanel()
+        }
         if isFileMode {
             let left = zh ? "Tab 切换目录/补全 · ⌃N/P 上下" : "Tab Filter/Complete · ⌃N/P Move"
             var actions: [FooterAction] = []
             if fileTree.selectedURL != nil {
-                actions.append(FooterAction(label: zh ? "访达显示" : "Finder", keys: ["⌘", "↩"], primary: false))
+                actions.append(FooterAction(label: zh ? "预览" : "Quick Look", keys: ["⌘", "Y"], primary: false))
+                actions.append(actionHint)
                 actions.append(FooterAction(label: zh ? "打开" : "Open", keys: ["↩"], primary: true))
             }
             footerBar.update(leftText: left, actions: actions)
@@ -952,20 +1020,23 @@ final class LauncherController: NSObject {
             actions = list
         case .file:
             actions = [
-                FooterAction(label: zh ? "访达显示" : "Finder", keys: ["⌘", "↩"], primary: false),
+                FooterAction(label: zh ? "预览" : "Quick Look", keys: ["⌘", "Y"], primary: false),
+                actionHint,
                 FooterAction(label: zh ? "打开" : "Open", keys: ["↩"], primary: true),
             ]
         case .app:
             actions = [
-                FooterAction(label: zh ? "访达显示" : "Finder", keys: ["⌘", "↩"], primary: false),
+                actionHint,
                 FooterAction(label: zh ? "打开" : "Open", keys: ["↩"], primary: true),
             ]
         case .url, .quicklink, .webSearch:
             actions = [
+                actionHint,
                 FooterAction(label: zh ? "打开链接" : "Open URL", keys: ["↩"], primary: true),
             ]
         case .windowAction(let id, _, _):
             actions = [
+                actionHint,
                 FooterAction(
                     label: id.hasPrefix("win:") ? (zh ? "切换窗口" : "Switch Window") : (zh ? "调整窗口" : "Resize Window"),
                     keys: ["↩"],
@@ -974,6 +1045,7 @@ final class LauncherController: NSObject {
             ]
         case .tempNote:
             actions = [
+                actionHint,
                 FooterAction(label: zh ? "打开笔记" : "Open Note", keys: ["↩"], primary: true),
             ]
         case .ask, .chat:
@@ -981,7 +1053,10 @@ final class LauncherController: NSObject {
         case .systemCommand(let cmd):
             actions = [FooterAction(label: cmd.requiresConfirm ? (zh ? "执行（需确认）" : "Run (Confirm)") : (zh ? "执行" : "Run"), keys: ["↩"], primary: true)]
         default:
-            actions = [FooterAction(label: zh ? "打开" : "Open", keys: ["↩"], primary: true)]
+            actions = [actionHint, FooterAction(label: zh ? "打开" : "Open", keys: ["↩"], primary: true)]
+        }
+        if case .answer = item {
+            actions.insert(actionHint, at: max(0, actions.count - 1))
         }
         footerBar.update(leftText: left, actions: actions)
     }
@@ -995,6 +1070,162 @@ final class LauncherController: NSObject {
         }
         footerFlashWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+    }
+
+    // MARK: - ⌘K 动作面板、跨功能直达与 Quick Look
+
+    private var selectedFilePreviewURL: URL? {
+        guard case .file(let file)? = grid.selectedItem else { return nil }
+        return file.url
+    }
+
+    private func toggleActionPanel() {
+        if actionPanel != nil {
+            dismissActionPanel()
+            return
+        }
+        let actions = actionsForCurrentSelection()
+        guard !actions.isEmpty else { return }
+        QuickLookPreviewer.shared.close()
+        let overlay = ActionPanelOverlay(actions: actions, footerHeight: Layout.footerHeight)
+        overlay.frame = container.bounds
+        overlay.autoresizingMask = [.width, .height]
+        overlay.onDismiss = { [weak self] in self?.dismissActionPanel() }
+        container.addSubview(overlay)
+        actionPanel = overlay
+        overlay.focusSearch()
+    }
+
+    private func dismissActionPanel() {
+        guard let overlay = actionPanel else { return }
+        overlay.removeFromSuperview()
+        actionPanel = nil
+        if activeHost == nil && chatView == nil {
+            panel.makeFirstResponder(searchField)
+        }
+    }
+
+    private func actionsForCurrentSelection() -> [LauncherAction] {
+        let zh = L10n.language == "zh-Hans"
+        if isFileMode {
+            guard let url = fileTree.selectedURL else { return [] }
+            return fileActions(for: url)
+        }
+        guard let item = grid.selectedItem else { return [] }
+        switch item {
+        case .file(let file):
+            return fileActions(for: file.url)
+        case .app(let app):
+            var actions = [
+                LauncherAction(id: "open", title: zh ? "打开应用" : "Open Application", symbol: "arrow.up.forward.app", shortcutKeys: ["↩"], destructive: false) { [weak self] in
+                    self?.activate(.app(app))
+                },
+                LauncherAction(id: "finder", title: zh ? "在访达中显示" : "Show in Finder", symbol: "folder", shortcutKeys: ["⌘", "↩"], destructive: false) { [weak self] in
+                    self?.hide()
+                    NSWorkspace.shared.activateFileViewerSelecting([app.url])
+                },
+                LauncherAction(id: "copyPath", title: zh ? "复制路径" : "Copy Path", symbol: "doc.on.doc", shortcutKeys: ["⌘", "C"], destructive: false) { [weak self] in
+                    self?.copyToPasteboard(app.url.path)
+                },
+                LauncherAction(id: "copyName", title: zh ? "复制名称" : "Copy Name", symbol: "textformat", shortcutKeys: [], destructive: false) { [weak self] in
+                    self?.copyToPasteboard(app.name)
+                },
+            ]
+            let running = NSWorkspace.shared.runningApplications.filter { $0.bundleURL == app.url }
+            if let proc = running.first {
+                actions.append(LauncherAction(id: "quit", title: zh ? "退出应用" : "Quit Application", symbol: "xmark.circle", shortcutKeys: [], destructive: true) { [weak self] in
+                    self?.hide()
+                    proc.terminate()
+                })
+            }
+            return actions
+        case .url, .quicklink, .webSearch:
+            let urlText = item.copyableText ?? ""
+            var actions = [
+                LauncherAction(id: "open", title: zh ? "在浏览器打开" : "Open URL", symbol: "safari", shortcutKeys: ["↩"], destructive: false) { [weak self] in
+                    self?.activate(item)
+                },
+            ]
+            if !urlText.isEmpty {
+                actions.append(LauncherAction(id: "copyURL", title: zh ? "复制链接" : "Copy URL", symbol: "link", shortcutKeys: ["⌘", "C"], destructive: false) { [weak self] in
+                    self?.copyToPasteboard(urlText)
+                })
+            }
+            return actions
+        case .answer(let answer):
+            var actions = [
+                LauncherAction(id: "copy", title: zh ? "复制结果" : "Copy Result", symbol: "doc.on.doc", shortcutKeys: ["↩"], destructive: false) { [weak self] in
+                    self?.activate(.answer(answer))
+                },
+            ]
+            if let companion = answer.companionApp {
+                actions.append(LauncherAction(id: "companion", title: companion.hint, symbol: "arrow.up.forward.app", shortcutKeys: ["⌘", "↩"], destructive: false) { [weak self] in
+                    self?.activate(.answer(answer))
+                    NSWorkspace.shared.openApplication(at: companion.url, configuration: NSWorkspace.OpenConfiguration())
+                })
+            }
+            return actions
+        case .tempNote(let id, _, _):
+            var actions = [
+                LauncherAction(id: "open", title: zh ? "打开笔记" : "Open Note", symbol: "note.text", shortcutKeys: ["↩"], destructive: false) { [weak self] in
+                    self?.activate(item)
+                },
+            ]
+            if id.hasPrefix("note:"), id != TempNotes.newID {
+                let rawID = String(id.dropFirst("note:".count))
+                if let note = TempNoteStore.shared.note(id: rawID), !note.text.isEmpty {
+                    actions.append(LauncherAction(id: "copyNote", title: zh ? "复制笔记内容" : "Copy Note Text", symbol: "doc.on.doc", shortcutKeys: [], destructive: false) { [weak self] in
+                        self?.copyToPasteboard(note.text)
+                    })
+                }
+            }
+            return actions
+        default:
+            return [
+                LauncherAction(id: "open", title: zh ? "打开 / 执行" : "Open / Run", symbol: "return", shortcutKeys: ["↩"], destructive: false) { [weak self] in
+                    self?.activate(item)
+                },
+            ]
+        }
+    }
+
+    private func fileActions(for url: URL) -> [LauncherAction] {
+        let zh = L10n.language == "zh-Hans"
+        var isDir: ObjCBool = false
+        FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        let folderURL = isDir.boolValue ? url : url.deletingLastPathComponent()
+        return [
+            LauncherAction(id: "open", title: zh ? "打开" : "Open", symbol: "arrow.up.forward", shortcutKeys: ["↩"], destructive: false) { [weak self] in
+                self?.hide()
+                NSWorkspace.shared.open(url)
+            },
+            LauncherAction(id: "quicklook", title: zh ? "快速预览" : "Quick Look", symbol: "eye", shortcutKeys: ["⌘", "Y"], destructive: false) { [weak self] in
+                guard let self else { return }
+                QuickLookPreviewer.shared.toggle(url: url, above: self.panel)
+            },
+            LauncherAction(id: "finder", title: zh ? "在访达中显示" : "Show in Finder", symbol: "folder", shortcutKeys: ["⌘", "↩"], destructive: false) { [weak self] in
+                self?.hide()
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            },
+            LauncherAction(id: "copyPath", title: zh ? "复制完整路径" : "Copy Path", symbol: "doc.on.doc", shortcutKeys: ["⌘", "C"], destructive: false) { [weak self] in
+                self?.copyToPasteboard(url.path)
+            },
+            LauncherAction(id: "copyName", title: zh ? "复制文件名" : "Copy Name", symbol: "textformat", shortcutKeys: [], destructive: false) { [weak self] in
+                self?.copyToPasteboard(url.lastPathComponent)
+            },
+            LauncherAction(id: "terminal", title: zh ? "在终端中打开所在目录" : "Open Folder in Terminal", symbol: "terminal", shortcutKeys: [], destructive: false) { [weak self] in
+                self?.hide()
+                if let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
+                    NSWorkspace.shared.open([folderURL], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+                }
+            },
+        ]
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        flashFooter(L10n.language == "zh-Hans" ? "✓ 已复制到剪贴板" : "✓ Copied")
     }
 
     private func icon(for item: LauncherItem) -> NSImage {
@@ -1060,6 +1291,7 @@ extension LauncherController: NSTextFieldDelegate {
     ]
 
     func controlTextDidChange(_ obj: Notification) {
+        dismissActionPanel()
         search()
     }
 
@@ -1110,7 +1342,7 @@ extension LauncherController: NSTextFieldDelegate {
 
 extension LauncherController: NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
-        guard !isPinned, panel.attachedSheet == nil else { return }
+        guard !isPinned, panel.attachedSheet == nil, !QuickLookPreviewer.shared.isVisible else { return }
         hide()
     }
 

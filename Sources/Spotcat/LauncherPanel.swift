@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 
 /// 不激活 App 的浮动面板：弹出时前台应用保持激活，但面板能接收键盘输入。
 final class LauncherPanel: NSPanel {
@@ -56,6 +57,16 @@ final class LauncherPanel: NSPanel {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        QuickLookPreviewer.shared.beginControl(panel)
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        QuickLookPreviewer.shared.endControl(panel)
     }
 }
 

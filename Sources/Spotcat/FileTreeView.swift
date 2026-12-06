@@ -257,6 +257,8 @@ final class FileTreeView: NSView {
     var onActivate: ((URL) -> Void)?
     /// 点击过滤按钮或「显示全部」行
     var onFilterChange: ((String?) -> Void)?
+    /// 选中行变化时通知宿主（用于刷新底栏或 Quick Look 预览）
+    var onSelectionChange: ((URL?) -> Void)?
 
     private let filterBar = NSSegmentedControl()
     private var filters: [Filter] = []
@@ -372,6 +374,7 @@ final class FileTreeView: NSView {
             rowViews[selectedIndex].scrollToVisible(rowViews[selectedIndex].bounds)
         }
         syncHover()
+        onSelectionChange?(selectedURL)
         return height
     }
 
@@ -410,6 +413,7 @@ final class FileTreeView: NSView {
         // 露出上下各一行，方便看到上下文
         rowViews[index].scrollToVisible(rowViews[index].bounds.insetBy(dx: 0, dy: -Metrics.rowHeight))
         syncHover()
+        onSelectionChange?(selectedURL)
     }
 
     private func syncHover() {
