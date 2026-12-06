@@ -217,7 +217,9 @@ final class SettingsStore: ObservableObject {
         appearance = UserDefaults.standard.string(forKey: Self.appearanceKey) ?? Self.followSystem
         nickname = UserDefaults.standard.string(forKey: Self.nicknameKey) ?? ""
         avatar = NSImage(contentsOf: Self.avatarURL)
-        disabledExtensions = Set(UserDefaults.standard.stringArray(forKey: Self.disabledExtensionsKey) ?? [])
+        // 键不存在时的默认值：默认不开 AI 对话（设置里仍可打开）；保存过就以保存的为准
+        disabledExtensions = UserDefaults.standard.stringArray(forKey: Self.disabledExtensionsKey).map(Set.init)
+            ?? Set(["builtin.chat"])
         disabledFeatures = Set(UserDefaults.standard.stringArray(forKey: Self.disabledFeaturesKey) ?? [])
         let savedQuicklinks = UserDefaults.standard.data(forKey: Self.quicklinksKey)
             .flatMap { try? JSONDecoder().decode([Quicklink].self, from: $0) }
@@ -227,7 +229,8 @@ final class SettingsStore: ObservableObject {
         showRecents = defaults.object(forKey: Self.showRecentsKey) as? Bool ?? true
         showSuggestions = defaults.object(forKey: Self.showSuggestionsKey) as? Bool ?? true
         suggestionOrder = defaults.stringArray(forKey: Self.suggestionOrderKey) ?? SuggestionKey.builtinDefaults
-        hiddenSuggestions = Set(defaults.stringArray(forKey: Self.hiddenSuggestionsKey) ?? [])
+        // 键不存在时默认隐藏「AI 对话」推荐；保存过就以保存的为准
+        hiddenSuggestions = Set(defaults.stringArray(forKey: Self.hiddenSuggestionsKey) ?? [SuggestionKey.chat])
         keepOpen = defaults.bool(forKey: Self.keepOpenKey)
         autoCheckUpdates = defaults.object(forKey: Self.autoCheckUpdatesKey) as? Bool ?? true
         models = ModelsConfig.load()
