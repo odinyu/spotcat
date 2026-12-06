@@ -62,6 +62,8 @@ enum LauncherItem {
     case indexed(ExtensionSearchIndex.Ref)
     /// 窗口排布。id 为 window:*、win:pid:index，或 window:*@win:pid:index
     case windowAction(id: String, title: String, keys: [String])
+    /// 临时笔记。id 为 note:new 或 note:<uuid>
+    case tempNote(id: String, title: String, keys: [String])
 
     static let chatID = "builtin:chat"
     /// 中英文关键词都能搜到 AI 对话
@@ -120,6 +122,7 @@ enum LauncherItem {
         case .answer(let answer): return answer.id
         case .indexed(let ref): return ref.id
         case .windowAction(let id, _, _): return id
+        case .tempNote(let id, _, _): return id
         }
     }
 
@@ -141,6 +144,7 @@ enum LauncherItem {
         case .answer(let answer): return answer.title
         case .indexed(let ref): return ref.item.title
         case .windowAction(_, let title, _): return title
+        case .tempNote(_, let title, _): return title
         }
     }
 
@@ -154,6 +158,7 @@ enum LauncherItem {
         case .file, .url, .webSearch, .searchFiles, .answer, .indexed: return []
         case .quicklink(let link, _): return SearchText.keys(for: link.name) + [link.keyword]
         case .windowAction(_, _, let keys): return keys
+        case .tempNote(_, _, let keys): return keys
         }
     }
 }

@@ -174,8 +174,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !shortcuts.isRecording else { return }
         for (id, shortcut) in shortcuts.hotKeys {
             let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.carbonModifiers) { [weak self] in
-                // 窗口有自己的处理路径，其余目标进启动器面板
-                guard let self, !WindowLayout.handle(targetID: id) else { return }
+                // 窗口和笔记都有自己的窗口，其余目标进启动器面板
+                guard let self, !WindowLayout.handle(targetID: id),
+                      !TempNotes.handle(targetID: id, fromShortcut: true) else { return }
                 self.launcher.open(targetID: id, detached: FeatureShortcuts.shared.detachedTargets.contains(id))
             }
             if hotKey.isRegistered {

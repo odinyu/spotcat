@@ -628,6 +628,7 @@ final class LauncherController: NSObject {
         switch item {
         case .searchFiles, .answer, .indexed: break
         case .windowAction(let id, _, _) where id.hasPrefix("win:") || id.contains("@"): break
+        case .tempNote(let id, _, _) where id != TempNotes.newID: break
         default: UsageStore.recordLaunch(id: item.id)
         }
         switch item {
@@ -665,6 +666,10 @@ final class LauncherController: NSObject {
         case .windowAction(let id, _, _):
             hide()
             _ = WindowLayout.handle(targetID: id)
+        case .tempNote(let id, _, _):
+            let draft = id == TempNotes.newID ? TempNotesExtension.draft(from: searchField.stringValue) : ""
+            hide()
+            _ = TempNotes.handle(targetID: id, draft: draft)
         }
     }
 
@@ -863,6 +868,9 @@ final class LauncherController: NSObject {
                 return appIcon
             }
             image = ExtensionIcon.symbolTile(WindowLayoutsExtension.symbolName(for: id), color: .systemBlue)
+        case .tempNote:
+            let icon = TempNotesExtension().icon
+            image = ExtensionIcon.symbolTile(icon.symbol, color: icon.color)
         }
         iconCache.setObject(image, forKey: key)
         return image
