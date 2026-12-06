@@ -37,11 +37,13 @@ final class LauncherController: NSObject {
     private let index = AppIndex()
     private let extensions = ExtensionManager.shared
     private let fileSearch = FileSearch(limit: 100)
+    private let contentSearch = FileContentQuery()
     /// 文件搜索当前只看哪个顶层目录（nil 为全部）；换了搜索词就重置
     private var fileFilter: String?
     private var fileFilterTerm = ""
     /// 最近一次文件搜索的结果，只在与当前 "file: xxx" 的 xxx 一致时显示
     private var fileResults: (query: String, files: [FileItem]) = ("", [])
+    private var contentResults: (query: String, files: [FileItem]) = ("", [])
     private let fileTree = FileTreeView()
     /// 输入以 "file:" 开头时，结果区显示文件树而不是网格
     private var isFileMode = false
@@ -73,9 +75,15 @@ final class LauncherController: NSObject {
             self.fileResults = (query, files)
             self.search(keepSelection: true)
         }
+        contentSearch.onResults = { [weak self] query, files in
+            guard let self else { return }
+            self.contentResults = (query, files)
+            self.search(keepSelection: true)
+        }
         extensions.reloadIfNeeded(maxAge: 0)
         search()
         index.refreshIfNeeded()
+        FileIndex.shared.start()
     }
 
     // MARK: - Show / hide
@@ -418,6 +426,7 @@ final class LauncherController: NSObject {
 
         let raw = searchField.stringValue
         if let term = FileQuery.term(in: raw) {
+            contentSearch.stop()
             return searchFiles(term, keepSelection: keepSelection)
         }
         setFileMode(false)
@@ -487,13 +496,40 @@ final class LauncherController: NSObject {
                     .map { .feature($0, trigger: .match) })
                 : []
 
-            sections = answers + [ResultSection(title: L10n.t("section.best"), detail: nil, items: best)] + indexed + [
-                ResultSection(title: L10n.t("section.matches"), detail: nil, items: matched),
-            ]
+            // 常用目录热索引：不输入 file 前缀也能直接看到文件，放在扩展索引之后、匹配推荐之前。
+            // 名字没命中时，用同一批目录的正文搜索补上，命中行作为摘要。
+            // 算式不搜文件：1+1 这种输入会让正文索引把界面卡住。
+            let skipFiles = !answers.isEmpty || Self.looksLikeMath(text)
+            let hotFiles = skipFiles ? [] : FileIndex.shared.search(query: text, limit: 5)
+            if skipFiles || hotFiles.count >= 5 {
+                contentSearch.stop()
+            } else {
+                contentSearch.search(text)
+            }
+            let named = Set(hotFiles.map { $0.url.path })
+            let contentFiles = contentResults.query == text
+                ? contentResults.files.filter { !named.contains($0.url.path) }
+                : []
+            let files = Array((hotFiles + contentFiles).prefix(5))
+            let fileSection = files.isEmpty
+                ? nil
+                : ResultSection(title: L10n.t("section.files"), detail: nil, items: files.map { .file($0) }, layout: .list)
+
+            sections = answers + [ResultSection(title: L10n.t("section.best"), detail: nil, items: best)] + indexed
+                + (fileSection.map { [$0] } ?? [])
+                + [ResultSection(title: L10n.t("section.matches"), detail: nil, items: matched)]
         }
 
         gridHeight = grid.update(sections: sections, width: Layout.width, keepSelection: keepSelection)
         updateFrame()
+    }
+
+    /// 1+1、10*3 这类算式。中间态（1+）也算，避免每敲一个符号就去扫文件。
+    private static func looksLikeMath(_ text: String) -> Bool {
+        let operators = "+-*/×÷^=%"
+        guard text.contains(where: \.isNumber), text.contains(where: { operators.contains($0) }) else { return false }
+        let allowed = CharacterSet(charactersIn: operators + "().,").union(.decimalDigits).union(.whitespaces)
+        return text.unicodeScalars.allSatisfy { allowed.contains($0) }
     }
 
     /// "file: xxx"：用 Spotlight 搜文件，以目录树列出
@@ -521,13 +557,16 @@ final class LauncherController: NSObject {
             fileFilterTerm = term
             fileFilter = nil
         }
-        let groups = FileTree.groups(for: files.map(\.url))
+        let groups = FileTree.groups(for: files)
+        let snippets = Dictionary(uniqueKeysWithValues: files.compactMap { file in
+            file.snippet.map { (file.url.path, $0) }
+        })
         if let filter = fileFilter, !groups.contains(where: { $0.key == filter }) { fileFilter = nil }
         let filters = [FileTreeView.Filter(key: nil, label: L10n.t("files.all", files.count))]
             + groups.map { FileTreeView.Filter(key: $0.key, label: "\($0.key) \($0.files.count)") }
 
         gridHeight = fileTree.update(
-            rows: FileTree.rows(for: groups, filter: fileFilter, perGroupLimit: Layout.filesPerGroup),
+            rows: FileTree.rows(for: groups, filter: fileFilter, perGroupLimit: Layout.filesPerGroup, snippets: snippets),
             title: L10n.t("section.files"),
             detail: files.isEmpty ? L10n.t("files.shortcuts") : L10n.t("files.detail", files.count),
             message: message,

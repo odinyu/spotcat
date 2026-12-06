@@ -68,7 +68,9 @@ enum LauncherItem {
     /// 悬停提示：文件显示完整路径
     var toolTip: String? {
         switch self {
-        case .file(let file): return (file.url.path as NSString).abbreviatingWithTildeInPath
+        case .file(let file):
+            let path = (file.url.path as NSString).abbreviatingWithTildeInPath
+            return file.snippet.map { path + "\n" + $0 } ?? path
         case .app(let app): return (app.url.path as NSString).abbreviatingWithTildeInPath
         case .url(let url): return url.absoluteString
         case .quicklink(let link, let query): return link.resolvedURL(query: query)?.absoluteString

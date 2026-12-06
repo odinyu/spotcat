@@ -147,6 +147,8 @@ enum FileTree {
         /// 是搜索命中的条目（否则是分组行或「显示全部」）
         var isMatch: Bool
         var isDirectory: Bool
+        /// 正文命中时，文件名下面的一行摘要
+        var snippet: String? = nil
         /// 右侧的次要信息，如分组的结果数
         var detail: String? = nil
         var action: Action = .open
@@ -171,11 +173,11 @@ enum FileTree {
     }
 
     /// 按用户目录下的第一层目录分组；files 已按相关度排序，分组按其中最靠前的结果排序
-    static func groups(for files: [URL]) -> [Group] {
+    static func groups(for files: [FileItem]) -> [Group] {
         let home = NSHomeDirectory()
         var groups: [Group] = []
         var indexByKey: [String: Int] = [:]
-        for file in files {
+        for file in files.map(\.url) {
             let path = file.standardizedFileURL.path
             let key: String
             let url: URL
@@ -199,8 +201,9 @@ enum FileTree {
         return groups
     }
 
-    /// filter 为 nil 时显示所有分组，每组最多 perGroupLimit 条，超出的用「显示全部」行代替
-    static func rows(for groups: [Group], filter: String?, perGroupLimit: Int) -> [Row] {
+    /// filter 为 nil 时显示所有分组，每组最多 perGroupLimit 条，超出的用「显示全部」行代替。
+    /// snippets 的 key 是文件路径，正文命中才有。
+    static func rows(for groups: [Group], filter: String?, perGroupLimit: Int, snippets: [String: String] = [:]) -> [Row] {
         var rows: [Row] = []
         for group in groups where filter == nil || group.key == filter {
             let title = (group.url.path as NSString).abbreviatingWithTildeInPath
@@ -217,7 +220,7 @@ enum FileTree {
                 var isDir: ObjCBool = false
                 FileManager.default.fileExists(atPath: file.path, isDirectory: &isDir)
                 rows.append(Row(url: file, prefix: directory.isEmpty ? "" : directory + "/", name: file.lastPathComponent,
-                                depth: 1, isMatch: true, isDirectory: isDir.boolValue))
+                                depth: 1, isMatch: true, isDirectory: isDir.boolValue, snippet: snippets[file.path]))
             }
             if filter == nil, group.files.count > perGroupLimit {
                 rows.append(Row(url: group.url, prefix: "", name: L10n.t("files.showAll", group.files.count),
@@ -232,6 +235,8 @@ enum FileTree {
 final class FileTreeView: NSView {
     enum Metrics {
         static let rowHeight: CGFloat = 26
+        /// 带正文摘要的命中行
+        static let snippetRowHeight: CGFloat = 40
         static let indent: CGFloat = 14
         static let iconSize: CGFloat = 16
         /// 行内左边距；图标中心 = leading + depth * indent + iconSize / 2
@@ -259,10 +264,30 @@ final class FileTreeView: NSView {
     private(set) var rows: [FileTree.Row] = []
     private(set) var selectedIndex = 0
     private var rowViews: [FileRowView] = []
+    private var hoverTrackingArea: NSTrackingArea?
+    private var hoveredIndex: Int?
     private let header = SectionHeaderView()
     private let messageLabel = NSTextField(labelWithString: "")
 
     override var isFlipped: Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+        syncHover()
+    }
+
+    override func mouseEntered(with event: NSEvent) { setHovered(rowIndex(at: convert(event.locationInWindow, from: nil))) }
+    override func mouseMoved(with event: NSEvent) { setHovered(rowIndex(at: convert(event.locationInWindow, from: nil))) }
+    override func mouseExited(with event: NSEvent) { setHovered(nil) }
+
+    override func scrollWheel(with event: NSEvent) {
+        super.scrollWheel(with: event)
+        syncHover()
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -323,7 +348,8 @@ final class FileTreeView: NSView {
 
         for (index, row) in self.rows.enumerated() {
             let view = rowView(at: index)
-            view.frame = NSRect(x: Metrics.horizontalPadding, y: y, width: width - Metrics.horizontalPadding * 2, height: Metrics.rowHeight)
+            let rowHeight = row.snippet?.isEmpty == false ? Metrics.snippetRowHeight : Metrics.rowHeight
+            view.frame = NSRect(x: Metrics.horizontalPadding, y: y, width: width - Metrics.horizontalPadding * 2, height: rowHeight)
             view.configure(row)
             view.isSelected = index == selectedIndex
             view.isHidden = false
@@ -331,9 +357,12 @@ final class FileTreeView: NSView {
                 self?.select(index)
                 self?.activateSelection()
             }
-            y += Metrics.rowHeight
+            y += rowHeight
         }
-        for view in rowViews[self.rows.count...] { view.isHidden = true }
+        for view in rowViews[self.rows.count...] {
+            view.isHidden = true
+            view.isHovered = false
+        }
 
         let height = y + Metrics.bottomPadding
         setFrameSize(NSSize(width: width, height: height))
@@ -342,6 +371,7 @@ final class FileTreeView: NSView {
         if rowViews.indices.contains(selectedIndex), !self.rows.isEmpty {
             rowViews[selectedIndex].scrollToVisible(rowViews[selectedIndex].bounds)
         }
+        syncHover()
         return height
     }
 
@@ -379,6 +409,25 @@ final class FileTreeView: NSView {
         rowViews[index].isSelected = true
         // 露出上下各一行，方便看到上下文
         rowViews[index].scrollToVisible(rowViews[index].bounds.insetBy(dx: 0, dy: -Metrics.rowHeight))
+        syncHover()
+    }
+
+    private func syncHover() {
+        guard let window, window.isVisible else { return setHovered(nil) }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        setHovered(visibleRect.contains(point) ? rowIndex(at: point) : nil)
+    }
+
+    private func rowIndex(at point: NSPoint) -> Int? {
+        (0..<rows.count).first { rowViews[$0].frame.contains(point) }
+    }
+
+    private func setHovered(_ index: Int?) {
+        if let hoveredIndex, hoveredIndex != index, rowViews.indices.contains(hoveredIndex) {
+            rowViews[hoveredIndex].isHovered = false
+        }
+        hoveredIndex = index
+        if let index { rowViews[index].isHovered = true }
     }
 
     private func rowView(at index: Int) -> FileRowView {
@@ -396,9 +445,13 @@ private final class FileRowView: NSView {
     var isSelected = false {
         didSet { if isSelected != oldValue { needsDisplay = true } }
     }
+    var isHovered = false {
+        didSet { if isHovered != oldValue { needsDisplay = true } }
+    }
 
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
+    private let snippetLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
     private var depth = 0
 
@@ -406,11 +459,15 @@ private final class FileRowView: NSView {
         super.init(frame: frame)
         iconView.imageScaling = .scaleProportionallyUpOrDown
         label.lineBreakMode = .byTruncatingMiddle
+        snippetLabel.font = .systemFont(ofSize: 11)
+        snippetLabel.textColor = .secondaryLabelColor
+        snippetLabel.lineBreakMode = .byTruncatingTail
         detailLabel.font = .systemFont(ofSize: 12)
         detailLabel.textColor = .tertiaryLabelColor
         detailLabel.alignment = .right
         addSubview(iconView)
         addSubview(label)
+        addSubview(snippetLabel)
         addSubview(detailLabel)
     }
 
@@ -445,6 +502,8 @@ private final class FileRowView: NSView {
             .foregroundColor: row.isMatch ? NSColor.labelColor : NSColor.secondaryLabelColor,
         ]))
         label.attributedStringValue = text
+        snippetLabel.stringValue = row.snippet ?? ""
+        snippetLabel.isHidden = row.snippet?.isEmpty ?? true
         needsLayout = true
         needsDisplay = true
     }
@@ -456,14 +515,20 @@ private final class FileRowView: NSView {
         iconView.frame = NSRect(x: x, y: (bounds.height - M.iconSize) / 2, width: M.iconSize, height: M.iconSize)
         let detailWidth: CGFloat = detailLabel.stringValue.isEmpty ? 0 : 48
         detailLabel.frame = NSRect(x: bounds.width - detailWidth - 10, y: (bounds.height - 16) / 2, width: detailWidth, height: 16)
-        label.frame = NSRect(x: x + M.iconSize + 6, y: (bounds.height - 17) / 2,
-                             width: bounds.width - x - M.iconSize - 14 - detailWidth, height: 17)
+        let textX = x + M.iconSize + 6
+        let textWidth = bounds.width - x - M.iconSize - 14 - detailWidth
+        if snippetLabel.isHidden {
+            label.frame = NSRect(x: textX, y: (bounds.height - 17) / 2, width: textWidth, height: 17)
+        } else {
+            label.frame = NSRect(x: textX, y: 4, width: textWidth, height: 16)
+            snippetLabel.frame = NSRect(x: textX, y: bounds.height - 18, width: textWidth, height: 14)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         typealias M = FileTreeView.Metrics
-        if isSelected {
-            NSColor.labelColor.withAlphaComponent(0.1).setFill()
+        if isSelected || isHovered {
+            NSColor.labelColor.withAlphaComponent(isSelected ? 0.1 : 0.045).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
         }
         // 层级引导线：对齐各级上级目录图标的中心，用很淡的线（separatorColor 在毛玻璃上会显得很重）

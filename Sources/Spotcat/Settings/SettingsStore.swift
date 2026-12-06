@@ -175,6 +175,13 @@ final class SettingsStore: ObservableObject {
             onSearchOptionsChange?()
         }
     }
+    /// 热索引额外根目录。桌面、文稿、下载和 iCloud 云盘始终包含，不在这个列表里
+    @Published var fileIndexRoots: [String] {
+        didSet {
+            UserDefaults.standard.set(fileIndexRoots, forKey: FileIndex.extraRootsKey)
+            FileIndex.shared.rootsDidChange()
+        }
+    }
     /// 常驻：启动器失去焦点时不隐藏
     @Published var keepOpen: Bool {
         didSet { UserDefaults.standard.set(keepOpen, forKey: Self.keepOpenKey) }
@@ -194,6 +201,19 @@ final class SettingsStore: ObservableObject {
     func clearUsageHistory() {
         UsageStore.clear()
         onSearchOptionsChange?()
+    }
+
+    func addFileRoots(_ paths: [String]) {
+        var roots = fileIndexRoots
+        for path in paths where !path.isEmpty && !roots.contains(path) {
+            roots.append(path)
+        }
+        guard roots != fileIndexRoots else { return }
+        fileIndexRoots = roots
+    }
+
+    func removeFileRoot(_ path: String) {
+        fileIndexRoots.removeAll { $0 == path }
     }
 
     /// 输入任意文字时「匹配推荐」里用哪个快捷链接做网页搜索；空字符串表示不显示
@@ -231,6 +251,7 @@ final class SettingsStore: ObservableObject {
         suggestionOrder = defaults.stringArray(forKey: Self.suggestionOrderKey) ?? SuggestionKey.builtinDefaults
         // 键不存在时默认隐藏「AI 对话」推荐；保存过就以保存的为准
         hiddenSuggestions = Set(defaults.stringArray(forKey: Self.hiddenSuggestionsKey) ?? [SuggestionKey.chat])
+        fileIndexRoots = defaults.stringArray(forKey: FileIndex.extraRootsKey) ?? []
         keepOpen = defaults.bool(forKey: Self.keepOpenKey)
         autoCheckUpdates = defaults.object(forKey: Self.autoCheckUpdatesKey) as? Bool ?? true
         models = ModelsConfig.load()

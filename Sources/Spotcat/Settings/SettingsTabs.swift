@@ -96,6 +96,25 @@ struct GeneralSettingsView: View {
                 SuggestionsSettingsSection(store: store, manager: .shared)
             }
 
+            Section {
+                ForEach(store.fileIndexRoots, id: \.self) { path in
+                    LabeledContent((path as NSString).abbreviatingWithTildeInPath) {
+                        Button(role: .destructive) {
+                            store.removeFileRoot(path)
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(L10n.t("settings.files.remove"))
+                    }
+                }
+                Button(L10n.t("settings.files.add"), action: addFileRoot)
+            } header: {
+                Text(L10n.t("settings.files"))
+            } footer: {
+                Text(L10n.t("settings.files.help"))
+            }
+
             Section(L10n.t("settings.window")) {
                 Toggle(isOn: $store.keepOpen) {
                     Text(L10n.t("settings.keepOpen"))
@@ -112,6 +131,16 @@ struct GeneralSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func addFileRoot() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = L10n.t("settings.files.add")
+        guard panel.runModal() == .OK else { return }
+        store.addFileRoots(panel.urls.map { $0.standardizedFileURL.path })
     }
 }
 

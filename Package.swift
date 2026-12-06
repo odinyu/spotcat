@@ -5,6 +5,11 @@ let package = Package(
     name: "Spotcat",
     platforms: [.macOS(.v13)],
     targets: [
-        .executableTarget(name: "Spotcat", path: "Sources/Spotcat")
+        .target(name: "MetadataQueryBox", path: "Sources/MetadataQueryBox"),
+        .executableTarget(
+            name: "Spotcat",
+            dependencies: ["MetadataQueryBox"],
+            path: "Sources/Spotcat"
+        )
     ]
 )
