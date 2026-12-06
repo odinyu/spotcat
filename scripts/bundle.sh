@@ -52,6 +52,21 @@ cp -R Resources/chat "$APP/Contents/Resources/chat"
 # 随 App 打包的扩展：依赖原生能力（如剪贴板历史）。其余扩展由插件市场按需安装（仓库 thinkany-ai/spotcat-extensions）
 cp -R Resources/extensions "$APP/Contents/Resources/extensions"
 
-codesign --force --sign - "$APP" >/dev/null
+SIGN_ID="-"
+if [ "$CHANNEL" != "release" ]; then
+  if [ -n "${SPOTCAT_DEV_SIGN:-}" ]; then
+    SIGN_ID="$SPOTCAT_DEV_SIGN"
+  else
+    DEV_CERT="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development:/ {print $2; exit}' || true)"
+    if [ -n "$DEV_CERT" ]; then
+      SIGN_ID="$DEV_CERT"
+    fi
+  fi
+fi
+if ! codesign --force --sign "$SIGN_ID" "$APP" >/dev/null 2>&1; then
+  echo "Warning: codesign with '$SIGN_ID' failed, falling back to ad-hoc" >&2
+  SIGN_ID="-"
+  codesign --force --sign - "$APP" >/dev/null
+fi
 
-echo "Built $APP [$CHANNEL] ($(lipo -archs "$APP/Contents/MacOS/Spotcat"))"
+echo "Built $APP [$CHANNEL] ($(lipo -archs "$APP/Contents/MacOS/Spotcat"), sign: $SIGN_ID)"

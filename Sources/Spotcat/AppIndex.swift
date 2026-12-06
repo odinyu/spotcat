@@ -114,29 +114,35 @@ enum UsageStore {
     private static let key = "launchCounts"
     private static let lastLaunchKey = "lastLaunchDates"
 
+    private static var cachedCounts: [String: Int] = {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: Int]) ?? [:]
+    }()
+    private static var cachedDates: [String: Double] = {
+        (UserDefaults.standard.dictionary(forKey: lastLaunchKey) as? [String: Double]) ?? [:]
+    }()
+
     static func count(for id: String) -> Int {
-        (UserDefaults.standard.dictionary(forKey: key)?[id] as? Int) ?? 0
+        cachedCounts[id] ?? 0
     }
 
     static func recordLaunch(id: String) {
-        var counts = UserDefaults.standard.dictionary(forKey: key) ?? [:]
-        counts[id] = ((counts[id] as? Int) ?? 0) + 1
-        UserDefaults.standard.set(counts, forKey: key)
+        cachedCounts[id] = (cachedCounts[id] ?? 0) + 1
+        UserDefaults.standard.set(cachedCounts, forKey: key)
 
-        var dates = UserDefaults.standard.dictionary(forKey: lastLaunchKey) ?? [:]
-        dates[id] = Date().timeIntervalSince1970
-        UserDefaults.standard.set(dates, forKey: lastLaunchKey)
+        cachedDates[id] = Date().timeIntervalSince1970
+        UserDefaults.standard.set(cachedDates, forKey: lastLaunchKey)
     }
 
     /// 清除启动次数和时间：「最近使用」清空，排序不再受历史影响
     static func clear() {
+        cachedCounts = [:]
+        cachedDates = [:]
         UserDefaults.standard.removeObject(forKey: key)
         UserDefaults.standard.removeObject(forKey: lastLaunchKey)
     }
 
     /// 最近使用过的条目 id，新的在前
     static func recentIDs(limit: Int) -> [String] {
-        let dates = UserDefaults.standard.dictionary(forKey: lastLaunchKey) as? [String: Double] ?? [:]
-        return Array(dates.sorted { $0.value > $1.value }.map(\.key).prefix(limit))
+        Array(cachedDates.sorted { $0.value > $1.value }.map(\.key).prefix(limit))
     }
 }

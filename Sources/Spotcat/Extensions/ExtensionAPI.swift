@@ -1,7 +1,6 @@
 import AppKit
 import AVFAudio
 import NaturalLanguage
-import Translation
 
 /// window.spotcat 中需要原生实现的能力。每个页面一个实例，reply 必须在主线程调用。
 final class ExtensionAPI {
@@ -294,38 +293,14 @@ final class ExtensionAPI {
         return recognizer.dominantLanguage?.rawValue
     }
 
-    /// 系统翻译（Translation 框架，离线，需要对应的语言包已下载）
+    /// 系统翻译：需要 macOS 26 及以上（本机 SDK 编译不了 TranslationSession）
     private func translate(_ args: [String: Any], reply: @escaping Reply) {
         guard let text = args["text"] as? String, !text.isEmpty else { return reply(nil, "text 不能为空") }
-        guard let target = args["to"] as? String else { return reply(nil, "需要 to 参数") }
-        guard let source = (args["from"] as? String).flatMap({ $0 == "auto" ? nil : $0 }) ?? Self.detectLanguage(text) else {
+        guard args["to"] is String else { return reply(nil, "需要 to 参数") }
+        guard ((args["from"] as? String).flatMap({ $0 == "auto" ? nil : $0 }) ?? Self.detectLanguage(text)) != nil else {
             return reply(nil, L10n.t("error.translate.unknownSource"))
         }
-        guard #available(macOS 26.0, *) else {
-            return reply(nil, L10n.t("error.translate.requiresOS"))
-        }
-
-        Task { @MainActor in
-            let from = Locale.Language(identifier: source)
-            let to = Locale.Language(identifier: target)
-            do {
-                let session = TranslationSession(installedSource: from, target: to)
-                let response = try await session.translate(text)
-                reply(["text": response.targetText, "from": source, "to": target], nil)
-            } catch {
-                let status = await LanguageAvailability().status(from: from, to: to)
-                switch status {
-                case .supported:
-                    let displayLocale = Locale(identifier: L10n.language)
-                    let name = { (code: String) in displayLocale.localizedString(forIdentifier: code) ?? code }
-                    reply(nil, L10n.t("error.translate.missingPack", name(source), name(target)))
-                case .unsupported:
-                    reply(nil, L10n.t("error.translate.unsupported"))
-                default:
-                    reply(nil, error.localizedDescription)
-                }
-            }
-        }
+        reply(nil, L10n.t("error.translate.requiresOS"))
     }
 
     // MARK: - 其他
