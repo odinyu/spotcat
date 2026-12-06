@@ -259,6 +259,33 @@ final class AIService {
         return result
     }
 
+    /// 向 OpenAI 兼容的 /models 拉模型列表。Anthropic 没有公开列表接口，返回空。
+    /// 地址按 chat 接口同一套规则推到 /models。
+    @MainActor
+    func listModels(_ provider: ModelProvider) async throws -> [ModelEntry] {
+        guard provider.kind == .openai else { return [] }
+        guard provider.hasKey else { throw AIError.notConfigured }
+        guard let url = provider.modelsURL else { throw AIError.invalidURL }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.setValue("Bearer \(provider.apiKey.trimmingCharacters(in: .whitespaces))", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw AIError.http(status, Self.errorMessage(in: body))
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        let rows = (json["data"] as? [[String: Any]]) ?? (json["models"] as? [[String: Any]]) ?? []
+        var seen = Set<String>()
+        return rows.compactMap { row in
+            let id = (row["id"] as? String) ?? (row["name"] as? String) ?? ""
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { return nil }
+            let title = (row["display_name"] as? String) ?? (row["title"] as? String) ?? ""
+            return ModelEntry(id: trimmed, title: title == trimmed ? "" : title)
+        }
+    }
+
     /// 设置页「测试连接」：用该服务商的第一个模型发一条极短的请求
     @MainActor
     func test(_ provider: ModelProvider) async throws -> String {

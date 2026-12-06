@@ -593,10 +593,17 @@ private struct ProviderEditor: View {
                     .help(L10n.t("models.form.removeModel"))
                 }
             }
-            Button {
-                navigation.providerDraft.models.append(.init(modelID: "", title: ""))
-            } label: {
-                Label(L10n.t("models.form.addModel"), systemImage: "plus")
+            HStack(spacing: 12) {
+                Button {
+                    navigation.providerDraft.models.append(.init(modelID: "", title: ""))
+                } label: {
+                    Label(L10n.t("models.form.addModel"), systemImage: "plus")
+                }
+                Button(action: discoverModels) {
+                    Label(L10n.t("models.discover"), systemImage: "arrow.clockwise")
+                }
+                .disabled(navigation.providerTest == .running || provider.kind != .openai)
+                .help(provider.kind == .openai ? L10n.t("models.discover.help") : L10n.t("models.discover.anthropic"))
             }
             .buttonStyle(.borderless)
             .font(.callout)
@@ -639,6 +646,31 @@ private struct ProviderEditor: View {
                     .textSelection(.enabled)
             case nil:
                 EmptyView()
+            }
+        }
+    }
+
+    /// 用地址和 Key 拉服务商自己的模型列表，拉到就替换手填的行。拉不到保留原列表。
+    private func discoverModels() {
+        var candidate = provider
+        candidate.models = navigation.providerDraft.entries.filter { !$0.id.isEmpty }
+        guard candidate.endpoint != nil else {
+            navigation.providerDraft.error = L10n.t("models.error.baseURL")
+            return
+        }
+        navigation.providerDraft.error = nil
+        navigation.providerTest = .running
+        Task { @MainActor in
+            do {
+                let found = try await AIService.shared.listModels(candidate)
+                guard !found.isEmpty else {
+                    navigation.providerTest = .failed(L10n.t("models.discover.empty"))
+                    return
+                }
+                navigation.providerDraft.setModels(found)
+                navigation.providerTest = .passed(L10n.t("models.discover.found", found.count))
+            } catch {
+                navigation.providerTest = .failed(error.localizedDescription)
             }
         }
     }

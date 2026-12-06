@@ -79,6 +79,16 @@ struct ModelProvider: Codable, Equatable, Identifiable {
         return URL(string: base + "/v1" + suffix)
     }
 
+    /// OpenAI 兼容的模型列表。Anthropic 没有对应接口。
+    var modelsURL: URL? {
+        guard kind == .openai, let chat = endpoint else { return nil }
+        let text = chat.absoluteString
+        if text.hasSuffix("/chat/completions") {
+            return URL(string: String(text.dropLast("/chat/completions".count)) + "/models")
+        }
+        return nil
+    }
+
     var hasKey: Bool { !apiKey.trimmingCharacters(in: .whitespaces).isEmpty }
 }
 
