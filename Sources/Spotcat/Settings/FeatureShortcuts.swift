@@ -24,6 +24,7 @@ final class FeatureShortcuts: ObservableObject {
             "window:maximize": Shortcut(keyCode: UInt32(kVK_Return), modifiers: modifiers, key: "↩"),
             "window:nextDisplay": Shortcut(keyCode: UInt32(kVK_UpArrow), modifiers: modifiers, key: "↑"),
             TempNotes.newID: Shortcut(keyCode: UInt32(kVK_ANSI_N), modifiers: modifiers, key: "N"),
+            AIAsk.targetID: Shortcut(keyCode: UInt32(kVK_ANSI_A), modifiers: modifiers, key: "A"),
         ]
     }()
 

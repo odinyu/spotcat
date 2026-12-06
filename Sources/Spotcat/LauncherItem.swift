@@ -64,6 +64,8 @@ enum LauncherItem {
     case windowAction(id: String, title: String, keys: [String])
     /// 临时笔记。id 为 note:new 或 note:<uuid>
     case tempNote(id: String, title: String, keys: [String])
+    /// 唤起 AI 提问。prompt 非空时直接带着问题发送；否则从搜索框里提取
+    case ask(prompt: String? = nil, keys: [String])
 
     static let chatID = "builtin:chat"
     /// 中英文关键词都能搜到 AI 对话
@@ -123,6 +125,7 @@ enum LauncherItem {
         case .indexed(let ref): return ref.id
         case .windowAction(let id, _, _): return id
         case .tempNote(let id, _, _): return id
+        case .ask: return AIAsk.targetID
         }
     }
 
@@ -145,6 +148,11 @@ enum LauncherItem {
         case .indexed(let ref): return ref.item.title
         case .windowAction(_, let title, _): return title
         case .tempNote(_, let title, _): return title
+        case .ask(let prompt, _):
+            if let prompt, !prompt.isEmpty {
+                return L10n.language == "zh-Hans" ? "向 AI 提问" : "Ask AI"
+            }
+            return L10n.language == "zh-Hans" ? "提问" : "Ask AI"
         }
     }
 
@@ -159,6 +167,7 @@ enum LauncherItem {
         case .quicklink(let link, _): return SearchText.keys(for: link.name) + [link.keyword]
         case .windowAction(_, _, let keys): return keys
         case .tempNote(_, _, let keys): return keys
+        case .ask(_, let keys): return keys
         }
     }
 }

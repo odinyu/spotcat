@@ -58,6 +58,7 @@ final class DetachedChatWindow: NSWindow {
         if #available(macOS 14.0, *) { NSApp.activate() }
         else { NSApp.activate(ignoringOtherApps: true) }
         makeKeyAndOrderFront(nil)
+        makeFirstResponder(chat.webView)
     }
 
     override func close() {
@@ -70,7 +71,7 @@ final class DetachedChatWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 53,
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
-            chat.handleEscape(fallback: {})
+            chat.handleEscape(fallback: { [weak self] in self?.close() })
             return
         }
         super.sendEvent(event)

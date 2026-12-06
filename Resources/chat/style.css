@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light dark;
   --fg: rgba(0, 0, 0, 0.87);
   --fg-2: rgba(0, 0, 0, 0.5);
   --fg-3: rgba(0, 0, 0, 0.3);
@@ -46,6 +47,10 @@ body {
 [hidden] { display: none !important; }
 button { font: inherit; color: inherit; cursor: default; }
 a { color: var(--accent); }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.28); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(128, 128, 128, 0.48); }
 
 .icon-btn {
   display: inline-grid; place-items: center; flex-shrink: 0;

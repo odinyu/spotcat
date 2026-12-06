@@ -84,6 +84,7 @@ final class LauncherController: NSObject {
         search()
         index.refreshIfNeeded()
         FileIndex.shared.start()
+        installAIAskHandler()
     }
 
     // MARK: - Show / hide
@@ -670,6 +671,10 @@ final class LauncherController: NSObject {
             let draft = id == TempNotes.newID ? TempNotesExtension.draft(from: searchField.stringValue) : ""
             hide()
             _ = TempNotes.handle(targetID: id, draft: draft)
+        case .ask(let prompt, _):
+            let text = (prompt?.isEmpty == false ? prompt! : AIAsk.prompt(from: searchField.stringValue))
+            hide()
+            AIAsk.ask(AIAsk.Request(prompt: text, send: !text.isEmpty))
         }
     }
 
@@ -768,6 +773,11 @@ final class LauncherController: NSObject {
     }
 
     private func openChat(_ request: ChatRequest) {
+        // 直接提问始终单独开窗口，不嵌进搜索面板
+        if request.source == "ask" {
+            hide()
+            return presentDetachedChat(request)
+        }
         if request.prompt?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
            request.context.isEmpty, request.title == nil, request.source == nil,
            let window = DetachedChatWindow.all.last {
@@ -801,6 +811,29 @@ final class LauncherController: NSObject {
         restoreAfterChat()
         hide()
         DetachedChatWindow.present(chat, at: frame)
+    }
+
+    /// 提问入口的实现。换模型或换对话服务时替换 AIAsk.handler，不要改这里的调用方。
+    private func installAIAskHandler() {
+        AIAsk.handler = { [weak self] request in
+            let prompt = request.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            self?.presentDetachedChat(ChatRequest(
+                title: prompt.isEmpty ? nil : String(prompt.prefix(40)),
+                source: "ask",
+                prompt: prompt.isEmpty ? nil : prompt,
+                send: request.send && !prompt.isEmpty
+            ))
+        }
+    }
+
+    private func presentDetachedChat(_ request: ChatRequest) {
+        if request.prompt == nil, request.context.isEmpty, request.title == nil,
+           let window = DetachedChatWindow.all.last {
+            window.bringToFront()
+            return
+        }
+        guard let chat = ChatView(request: request) else { return }
+        DetachedChatWindow.present(chat, at: detachedFrame())
     }
 
     private func closeChat() {
@@ -870,6 +903,9 @@ final class LauncherController: NSObject {
             image = ExtensionIcon.symbolTile(WindowLayoutsExtension.symbolName(for: id), color: .systemBlue)
         case .tempNote:
             let icon = TempNotesExtension().icon
+            image = ExtensionIcon.symbolTile(icon.symbol, color: icon.color)
+        case .ask:
+            let icon = AIAskExtension().icon
             image = ExtensionIcon.symbolTile(icon.symbol, color: icon.color)
         }
         iconCache.setObject(image, forKey: key)
