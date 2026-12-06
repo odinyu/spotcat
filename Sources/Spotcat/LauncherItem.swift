@@ -60,6 +60,8 @@ enum LauncherItem {
     case answer(BuiltinAnswer)
     /// 网页扩展通过 spotcat.search.setItems 提供的内容（如一条笔记）
     case indexed(ExtensionSearchIndex.Ref)
+    /// 窗口排布。id 为 window:*、win:pid:index，或 window:*@win:pid:index
+    case windowAction(id: String, title: String, keys: [String])
 
     static let chatID = "builtin:chat"
     /// 中英文关键词都能搜到 AI 对话
@@ -117,6 +119,7 @@ enum LauncherItem {
         case .searchFiles: return "builtin:searchFilesFor"
         case .answer(let answer): return answer.id
         case .indexed(let ref): return ref.id
+        case .windowAction(let id, _, _): return id
         }
     }
 
@@ -137,6 +140,7 @@ enum LauncherItem {
             return L10n.t(PathQuery.isPath(term) ? "files.browse" : "files.searchFor", term)
         case .answer(let answer): return answer.title
         case .indexed(let ref): return ref.item.title
+        case .windowAction(_, let title, _): return title
         }
     }
 
@@ -149,6 +153,7 @@ enum LauncherItem {
         // 文件由 Spotlight 匹配，网址和带查询词的快捷链接由输入直接生成，不参与本地模糊搜索
         case .file, .url, .webSearch, .searchFiles, .answer, .indexed: return []
         case .quicklink(let link, _): return SearchText.keys(for: link.name) + [link.keyword]
+        case .windowAction(_, _, let keys): return keys
         }
     }
 }

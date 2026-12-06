@@ -57,7 +57,7 @@ struct BuiltinAnswer {
 enum BuiltinExtensions {
     /// 顺序即搜索结果里同类条目的顺序（匹配推荐的顺序另见 SettingsStore.suggestionOrder）
     static let all: [BuiltinExtension] = [
-        Calculator(), ColorConverter(), ChatExtension(), FilesExtension(), QuicklinksExtension(), SpotcatCommandsExtension(),
+        Calculator(), ColorConverter(), ChatExtension(), FilesExtension(), QuicklinksExtension(), WindowLayoutsExtension(), SpotcatCommandsExtension(),
     ]
 
     static var enabled: [BuiltinExtension] {

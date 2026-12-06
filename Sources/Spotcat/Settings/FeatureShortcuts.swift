@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// 功能快捷键，对象是可以直接进入的条目（网页扩展的功能 ext:<id>/<code>、内置的 builtin:chat 等）：
 /// - 二级键：按住主快捷键的修饰键不松开，呼出 Spotcat 后再按这个键直接进入，如 ⌘Space 接着 ⌘A 进入 AI 对话
@@ -14,6 +15,17 @@ final class FeatureShortcuts: ObservableObject {
     private static let hotKeysKey = "featureHotKeys"
     private static let detachedKey = "featureHotKeysDetached"
 
+    /// 从没保存过全局快捷键时的默认值；保存过（哪怕清空）就完全以设置里的为准
+    private static let defaultHotKeys: [String: Shortcut] = {
+        let modifiers = NSEvent.ModifierFlags.control.union(.option).rawValue
+        return [
+            "window:leftHalf": Shortcut(keyCode: UInt32(kVK_LeftArrow), modifiers: modifiers, key: "←"),
+            "window:rightHalf": Shortcut(keyCode: UInt32(kVK_RightArrow), modifiers: modifiers, key: "→"),
+            "window:maximize": Shortcut(keyCode: UInt32(kVK_Return), modifiers: modifiers, key: "↩"),
+            "window:nextDisplay": Shortcut(keyCode: UInt32(kVK_UpArrow), modifiers: modifiers, key: "↑"),
+        ]
+    }()
+
     /// 目标 id → 单个字符（小写）
     @Published private(set) var chordKeys: [String: String]
     /// 目标 id → 全局快捷键
@@ -28,8 +40,12 @@ final class FeatureShortcuts: ObservableObject {
     private init() {
         let defaults = UserDefaults.standard
         chordKeys = defaults.dictionary(forKey: Self.chordKeysKey) as? [String: String] ?? Self.defaultChordKeys
-        hotKeys = defaults.data(forKey: Self.hotKeysKey)
-            .flatMap { try? JSONDecoder().decode([String: Shortcut].self, from: $0) } ?? [:]
+        if let data = defaults.data(forKey: Self.hotKeysKey) {
+            hotKeys = (try? JSONDecoder().decode([String: Shortcut].self, from: data)) ?? [:]
+        } else {
+            // 首次使用才用默认全局快捷键，之后不合并、不覆盖
+            hotKeys = Self.defaultHotKeys
+        }
         detachedTargets = Set(defaults.stringArray(forKey: Self.detachedKey) ?? [])
     }
 

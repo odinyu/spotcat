@@ -627,6 +627,7 @@ final class LauncherController: NSObject {
         // 「搜索文件：xxx」只是切换到文件搜索，即时结果随输入而变，都不计入最近使用
         switch item {
         case .searchFiles, .answer, .indexed: break
+        case .windowAction(let id, _, _) where id.hasPrefix("win:") || id.contains("@"): break
         default: UsageStore.recordLaunch(id: item.id)
         }
         switch item {
@@ -661,6 +662,9 @@ final class LauncherController: NSObject {
             // 从搜索框带着文字进入时直接提问
             let text = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             openChat(ChatRequest(prompt: trigger == .match ? text : nil, send: trigger == .match && !text.isEmpty))
+        case .windowAction(let id, _, _):
+            hide()
+            _ = WindowLayout.handle(targetID: id)
         }
     }
 
@@ -854,6 +858,11 @@ final class LauncherController: NSObject {
             if let custom = answer.icon { return custom }
             guard let icon = BuiltinExtensions.get(answer.extensionID)?.icon else { return NSImage() }
             image = ExtensionIcon.symbolTile(icon.symbol, color: icon.color)
+        case .windowAction(let id, _, _):
+            if let appIcon = WindowLayout.appIcon(forWindowID: id) {
+                return appIcon
+            }
+            image = ExtensionIcon.symbolTile(WindowLayoutsExtension.symbolName(for: id), color: .systemBlue)
         }
         iconCache.setObject(image, forKey: key)
         return image
