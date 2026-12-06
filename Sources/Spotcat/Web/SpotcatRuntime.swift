@@ -46,6 +46,8 @@ enum SpotcatRuntime {
             exit: () => call('exit'),
             openURL: (url) => call('openURL', { url: String(url) }),
             openSettings: (tab) => call('openSettings', { tab }),
+            openTranslate: (text) => call('openTranslate', { text: String(text || '') }),
+            createTempNote: (text) => call('createTempNote', { text: String(text || '') }),
 
             fetch: (url, o = {}) =>
               call('fetch', { url: String(url), method: o.method, headers: o.headers, body: o.body, timeout: o.timeout }),

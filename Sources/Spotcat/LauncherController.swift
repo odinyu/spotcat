@@ -135,10 +135,18 @@ final class LauncherController: NSObject {
             UsageStore.recordLaunch(id: feature.id)
             let host = ExtensionHostView(ext: ext, feature: feature, trigger: .keyword, payload: "")
             hide()
-            DetachedExtensionWindow.present(host, at: detachedFrame()) { [weak self] request in
-                self?.show()
-                self?.openChat(request)
-            }
+            DetachedExtensionWindow.present(
+                host,
+                at: detachedFrame(),
+                onOpenChat: { [weak self] request in
+                    self?.show()
+                    self?.openChat(request)
+                },
+                onOpenTranslate: { [weak self] text in
+                    self?.show()
+                    self?.openTranslate(text: text)
+                }
+            )
             return true
         case .chat?:
             UsageStore.recordLaunch(id: LauncherItem.chatID)
@@ -568,11 +576,14 @@ final class LauncherController: NSObject {
                     return ResultSection(title: ext.name, detail: L10n.t("answer.copyHint") + appHint, items: [.answer(answer)], layout: .wide)
                 }
             }
-            // 网址、像文件名的输入、「关键词 内容」的快捷链接放在最前，↩ 直接打开。
+            // 网址、像文件名的输入、「关键词 内容」的快捷链接、tr/翻译前缀放在最前，↩ 直接打开。
             // 算式里的 "." 会被当成文件名，有计算结果时不再提示搜索文件
-            let pinned = builtins.flatMap { $0.pinnedItems(for: text) }.filter { item in
+            var pinned = builtins.flatMap { $0.pinnedItems(for: text) }.filter { item in
                 if case .searchFiles = item { return answers.isEmpty }
                 return true
+            }
+            if let translateText = Self.translatePrefixText(in: text), translateFeature() != nil {
+                pinned.insert(.translate(text: translateText), at: 0)
             }
             let pinnedIDs = Set(pinned.map(\.id))
             let ranked = candidates
@@ -795,6 +806,8 @@ final class LauncherController: NSObject {
                 hide()
                 cmd.execute { _ in }
             }
+        case .translate(let text):
+            openTranslate(text: text)
         }
     }
 
@@ -825,6 +838,7 @@ final class LauncherController: NSObject {
         host.onExit = { [weak self] in self?.exitExtension() }
         host.onHide = { [weak self] in self?.hide() }
         host.onOpenChat = { [weak self] request in self?.openChat(request) }
+        host.onOpenTranslate = { [weak self] text in self?.openTranslate(text: text) }
         host.onDetach = { [weak self] in self?.detachExtension() }
         host.onPresentationChange = { [weak self, weak host] in
             guard let self, self.activeHost === host else { return }
@@ -864,10 +878,18 @@ final class LauncherController: NSObject {
         search()
         hide()
         // 独立窗口里打开聊天：呼出启动器显示聊天
-        DetachedExtensionWindow.present(host, at: frame) { [weak self] request in
-            self?.show()
-            self?.openChat(request)
-        }
+        DetachedExtensionWindow.present(
+            host,
+            at: frame,
+            onOpenChat: { [weak self] request in
+                self?.show()
+                self?.openChat(request)
+            },
+            onOpenTranslate: { [weak self] text in
+                self?.show()
+                self?.openTranslate(text: text)
+            }
+        )
     }
 
     private func openQuicklink(_ link: Quicklink, query: String?) {
@@ -1050,6 +1072,8 @@ final class LauncherController: NSObject {
             ]
         case .ask, .chat:
             actions = [FooterAction(label: zh ? "提问" : "Ask AI", keys: ["↩"], primary: true)]
+        case .translate:
+            actions = [FooterAction(label: zh ? "前往翻译" : "Translate", keys: ["↩"], primary: true)]
         case .systemCommand(let cmd):
             actions = [FooterAction(label: cmd.requiresConfirm ? (zh ? "执行（需确认）" : "Run (Confirm)") : (zh ? "执行" : "Run"), keys: ["↩"], primary: true)]
         default:
@@ -1077,6 +1101,33 @@ final class LauncherController: NSObject {
     private var selectedFilePreviewURL: URL? {
         guard case .file(let file)? = grid.selectedItem else { return nil }
         return file.url
+    }
+
+    private func translateFeature() -> ExtensionFeatureRef? {
+        extensions.feature(id: "ext:translate/translate")
+            ?? extensions.enabledFeatures.first { $0.extensionID == "translate" }
+    }
+
+    private static func translatePrefixText(in text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        for prefix in ["translate", "翻译", "tr", "fy"] {
+            guard lower.hasPrefix(prefix), let next = trimmed.dropFirst(prefix.count).first, next.isWhitespace else { continue }
+            let rest = trimmed.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            return rest.isEmpty ? nil : rest
+        }
+        return nil
+    }
+
+    private func openTranslate(text: String) {
+        guard let feature = translateFeature() else { return NSSound.beep() }
+        if let host = activeHost {
+            host.teardown()
+            host.removeFromSuperview()
+            activeHost = nil
+        }
+        setSearchChromeHidden(false)
+        enterExtension(feature, trigger: .match, payload: text)
     }
 
     private func toggleActionPanel() {
@@ -1270,6 +1321,12 @@ final class LauncherController: NSObject {
             image = ExtensionIcon.symbolTile(icon.symbol, color: icon.color)
         case .systemCommand(let cmd):
             image = ExtensionIcon.symbolTile(cmd.icon.symbol, color: cmd.icon.color)
+        case .translate:
+            if let feature = translateFeature(), let ext = extensions.owner(of: feature) {
+                image = ExtensionIcon.image(for: ext, feature: feature.feature)
+            } else {
+                image = ExtensionIcon.symbolTile("character.book.closed.fill", color: Theme.accentNSColor)
+            }
         }
         iconCache.setObject(image, forKey: key)
         return image

@@ -68,6 +68,8 @@ enum LauncherItem {
     case ask(prompt: String? = nil, keys: [String])
     /// 原生系统快捷指令
     case systemCommand(SystemCommand)
+    /// 从搜索框直达内置翻译（tr/翻译 xxx）
+    case translate(text: String)
 
     static let chatID = "builtin:chat"
     /// 中英文关键词都能搜到 AI 对话
@@ -84,6 +86,7 @@ enum LauncherItem {
         case .quicklink(let link, let query): return link.resolvedURL(query: query)?.absoluteString
         case .webSearch(let link, let query): return link.resolvedURL(query: query)?.absoluteString
         case .searchFiles(let term, compact: true): return L10n.t("files.searchFor", term)
+        case .translate(let text): return text
         default: return nil
         }
     }
@@ -129,6 +132,8 @@ enum LauncherItem {
             return prompt
         case .systemCommand(let cmd):
             return cmd.subtitle
+        case .translate:
+            return L10n.language == "zh-Hans" ? "Google / AI 翻译" : "Google / AI Translate"
         default:
             return nil
         }
@@ -153,6 +158,7 @@ enum LauncherItem {
         case .tempNote: return zh ? "临时笔记" : "Note"
         case .ask: return zh ? "AI 提问" : "Ask AI"
         case .systemCommand: return zh ? "系统指令" : "System"
+        case .translate: return zh ? "翻译" : "Translate"
         }
     }
 
@@ -188,6 +194,7 @@ enum LauncherItem {
         case .tempNote(let id, _, _): return id
         case .ask: return AIAsk.targetID
         case .systemCommand(let cmd): return cmd.id
+        case .translate: return "builtin:translateQuick"
         }
     }
 
@@ -217,6 +224,8 @@ enum LauncherItem {
             return L10n.language == "zh-Hans" ? "提问" : "Ask AI"
         case .systemCommand(let cmd):
             return cmd.title
+        case .translate(let text):
+            return L10n.language == "zh-Hans" ? "翻译「\(text)」" : "Translate \"\(text)\""
         }
     }
 
@@ -227,7 +236,7 @@ enum LauncherItem {
         case .chat: return Self.chatKeywords
         case .command(let command): return command.searchKeys
         // 文件由 Spotlight 匹配，网址和带查询词的快捷链接由输入直接生成，不参与本地模糊搜索
-        case .file, .url, .webSearch, .searchFiles, .answer, .indexed: return []
+        case .file, .url, .webSearch, .searchFiles, .answer, .indexed, .translate: return []
         case .quicklink(let link, _): return SearchText.keys(for: link.name) + [link.keyword]
         case .windowAction(_, _, let keys): return keys
         case .tempNote(_, _, let keys): return keys

@@ -10,7 +10,12 @@ final class DetachedExtensionWindow: NSWindow {
     private let host: ExtensionHostView
 
     /// frame 为分离前启动器面板的位置，新窗口与之重合
-    static func present(_ host: ExtensionHostView, at frame: NSRect, onOpenChat: @escaping (ChatRequest) -> Void) {
+    static func present(
+        _ host: ExtensionHostView,
+        at frame: NSRect,
+        onOpenChat: @escaping (ChatRequest) -> Void,
+        onOpenTranslate: ((String) -> Void)? = nil
+    ) {
         let window = DetachedExtensionWindow(host: host, frame: frame)
         host.onExit = { [weak window] in window?.close() }
         // 独立窗口里「隐藏窗口」没有意义，忽略
@@ -22,6 +27,7 @@ final class DetachedExtensionWindow: NSWindow {
         host.isPinned = false
         host.onPin = { [weak window] pinned in window?.level = pinned ? .floating : .normal }
         host.onOpenChat = onOpenChat
+        host.onOpenTranslate = onOpenTranslate
         all.append(window)
 
         // accessory App 需要主动激活，窗口才能拿到焦点

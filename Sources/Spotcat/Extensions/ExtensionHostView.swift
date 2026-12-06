@@ -82,6 +82,7 @@ final class ExtensionHostView: NSView {
     var onExit: (() -> Void)?
     var onHide: (() -> Void)?
     var onOpenChat: ((ChatRequest) -> Void)?
+    var onOpenTranslate: ((String) -> Void)?
     var onDetach: (() -> Void)?
     /// Only the bundled clipboard may request the bottom shelf layout.
     var onPresentationChange: (() -> Void)?
@@ -211,6 +212,14 @@ final class ExtensionHostView: NSView {
         case "chat.open":
             reply(true, nil)
             onOpenChat?(ChatRequest(args: args, source: sourceName))
+        case "openTranslate":
+            reply(true, nil)
+            onOpenTranslate?(args["text"] as? String ?? "")
+        case "createTempNote":
+            let text = args["text"] as? String ?? ""
+            reply(true, nil)
+            onHide?()
+            TempNotes.openNew(draft: text)
         default:
             return api.handle(method: method, args: args, reply: reply)
         }
