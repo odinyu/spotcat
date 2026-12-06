@@ -66,6 +66,8 @@ enum LauncherItem {
     case tempNote(id: String, title: String, keys: [String])
     /// 唤起 AI 提问。prompt 非空时直接带着问题发送；否则从搜索框里提取
     case ask(prompt: String? = nil, keys: [String])
+    /// 原生系统快捷指令
+    case systemCommand(SystemCommand)
 
     static let chatID = "builtin:chat"
     /// 中英文关键词都能搜到 AI 对话
@@ -125,6 +127,8 @@ enum LauncherItem {
             return term.isEmpty ? nil : term
         case .ask(let prompt, _):
             return prompt
+        case .systemCommand(let cmd):
+            return cmd.subtitle
         default:
             return nil
         }
@@ -148,6 +152,7 @@ enum LauncherItem {
             return id.hasPrefix("win:") ? (zh ? "切换窗口" : "Window") : (zh ? "窗口排布" : "Window")
         case .tempNote: return zh ? "临时笔记" : "Note"
         case .ask: return zh ? "AI 提问" : "Ask AI"
+        case .systemCommand: return zh ? "系统指令" : "System"
         }
     }
 
@@ -182,6 +187,7 @@ enum LauncherItem {
         case .windowAction(let id, _, _): return id
         case .tempNote(let id, _, _): return id
         case .ask: return AIAsk.targetID
+        case .systemCommand(let cmd): return cmd.id
         }
     }
 
@@ -209,6 +215,8 @@ enum LauncherItem {
                 return L10n.language == "zh-Hans" ? "向 AI 提问" : "Ask AI"
             }
             return L10n.language == "zh-Hans" ? "提问" : "Ask AI"
+        case .systemCommand(let cmd):
+            return cmd.title
         }
     }
 
@@ -224,6 +232,7 @@ enum LauncherItem {
         case .windowAction(_, _, let keys): return keys
         case .tempNote(_, _, let keys): return keys
         case .ask(_, let keys): return keys
+        case .systemCommand(let cmd): return cmd.searchKeys
         }
     }
 }

@@ -726,6 +726,15 @@ final class LauncherController: NSObject {
             let text = (prompt?.isEmpty == false ? prompt! : AIAsk.prompt(from: searchField.stringValue))
             hide()
             AIAsk.ask(AIAsk.Request(prompt: text, send: !text.isEmpty))
+        case .systemCommand(let cmd):
+            if cmd.keepsLauncherOpen {
+                cmd.execute { [weak self] feedback in
+                    if let feedback { self?.flashFooter(feedback) }
+                }
+            } else {
+                hide()
+                cmd.execute { _ in }
+            }
         }
     }
 
@@ -969,6 +978,8 @@ final class LauncherController: NSObject {
             ]
         case .ask, .chat:
             actions = [FooterAction(label: zh ? "提问" : "Ask AI", keys: ["↩"], primary: true)]
+        case .systemCommand(let cmd):
+            actions = [FooterAction(label: cmd.requiresConfirm ? (zh ? "执行（需确认）" : "Run (Confirm)") : (zh ? "执行" : "Run"), keys: ["↩"], primary: true)]
         default:
             actions = [FooterAction(label: zh ? "打开" : "Open", keys: ["↩"], primary: true)]
         }
@@ -1026,6 +1037,8 @@ final class LauncherController: NSObject {
         case .ask:
             let icon = AIAskExtension().icon
             image = ExtensionIcon.symbolTile(icon.symbol, color: icon.color)
+        case .systemCommand(let cmd):
+            image = ExtensionIcon.symbolTile(cmd.icon.symbol, color: cmd.icon.color)
         }
         iconCache.setObject(image, forKey: key)
         return image
